@@ -14,8 +14,11 @@ features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
   compositor's pointer-gestures protocol itself).
 - **AI masks on Linux:** the AI runtime is ONNX Runtime's CPU build (`libonnxruntime.so`), and
   models are kept in `~/.config/Refractory/models`. The GPU (DirectML) option stays Windows only.
+- **Linux status bar:** Refractory's memory, the system's RAM and CPU use (from `/proc`).
+- **Linux builds** include both Wayland and X11; the README lists the packages they need.
 
 ### Fixed
+- **Chroma Key on the GPU** matches the CPU on drivers with a less precise `acos` (Mesa).
 - **Wayland:** panels no longer float out into their own OS windows. Wayland doesn't let apps
   place windows, so menus, tooltips and dragged-out panels opened as stray tiled windows.
 

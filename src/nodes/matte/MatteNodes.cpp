@@ -448,7 +448,9 @@ public:
     vec2 a = rgbToYCbCr(s.rgb).yz - 0.5, b = rgbToYCbCr(k).yz - 0.5;
     float ma = length(a), mb = length(b);
     if (mb < 1e-5 || ma < P[5] * mb) m = 1.0;
-    else m = (acos(clamp(dot(a, b) / (ma * mb), -1.0, 1.0)) * (180.0 / 3.14159265) - P[3]) / P[4];
+    // The CPU's acos(dot / lengths) as atan(|cross|, dot): the same angle, but well conditioned
+    // where the hues nearly match or oppose, where some drivers' acos (Mesa's) is a few 1e-4 off.
+    else m = (atan(abs(a.x * b.y - a.y * b.x), dot(a, b)) * (180.0 / 3.14159265358979) - P[3]) / P[4];
 )",
                {c[0], c[1], c[2], paramF(1), std::max(paramF(2), 1e-3f), paramF(3)}, false, true);
     }

@@ -6,7 +6,7 @@
 //
 // REFRACTORY_GOLDEN_WRITE=1 rewrites tests/golden/*.txt from the current build. The hashes depend on
 // the toolchain's maths library (the WinLibs GCC build in .toolchain): a different compiler or libm
-// may legitimately differ in the last bit.
+// may legitimately differ in the last bit, so Linux has its own files (goldenDir).
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -58,7 +58,15 @@ std::string hashValue(const Value& v) {
     return buf;
 }
 
-fs::path goldenDir() { return fs::path(REFRACTORY_SOURCE_DIR) / "tests" / "golden"; }
+// One set per maths library: Windows' (the release build) in tests/golden, glibc's in tests/golden/linux.
+// Each guards its own platform's renders from changing; neither is regenerated from the other.
+fs::path goldenDir() {
+#ifdef _WIN32
+    return fs::path(REFRACTORY_SOURCE_DIR) / "tests" / "golden";
+#else
+    return fs::path(REFRACTORY_SOURCE_DIR) / "tests" / "golden" / "linux";
+#endif
+}
 
 std::map<std::string, std::string> readGolden(const std::string& name) {
     std::map<std::string, std::string> m;
@@ -85,7 +93,7 @@ void writeGolden(const std::string& name, const std::map<std::string, std::strin
 void compare(const std::string& name, const std::map<std::string, std::string>& got, const char* header) {
     if (writing()) {
         writeGolden(name, got, header);
-        MESSAGE("wrote tests/golden/" << name << " (" << got.size() << " hashes)");
+        MESSAGE("wrote " << (goldenDir() / name).string() << " (" << got.size() << " hashes)");
         return;
     }
     const auto want = readGolden(name);

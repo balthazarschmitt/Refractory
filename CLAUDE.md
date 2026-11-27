@@ -16,6 +16,16 @@ cmake --build build
 build\refractory_tests.exe
 ```
 
+- **Linux** (the user also develops on Debian 13 / sway, Wayland): system GCC, CMake and Ninja,
+  `./build/Refractory` and `./build/refractory_tests`. Platform code sits behind `#ifdef _WIN32`
+  with a Linux branch; keep the Windows behaviour intact when touching either side.
+  - GLFW builds both Wayland and X11 (`-DGLFW_BUILD_X11=ON`) and picks one at startup.
+    `ui/WaylandGestures.cpp` adds trackpad pinch on Wayland (`scrollinput::addPinch`).
+  - Run-time tools: `curl` (http::get), `zenity`/`kdialog` (FileDialog), `fc-match` (Style fonts).
+  - Per-user folder: `~/.config/Refractory` (`appDataDir()`). AI runtime: `libonnxruntime.so`
+    (CPU), loaded with `dlopen`; DirectML is Windows only (`ml::gpuSupported`).
+  - Golden hashes depend on libm: Linux has its own set in `tests/golden/linux/`. Regenerate
+    only the platform you're on.
 - **One build directory:** always build into `build/`. The user wants no other build folders, so don't
   create `build-dev/`, `build-test/` or similar.
   - The user often has `build\Refractory.exe` running. A pre-link step (`cmake/MoveAsideExe.cmake`)

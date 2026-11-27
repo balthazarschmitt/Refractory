@@ -1782,7 +1782,7 @@ void App::drawStatusRight() {
         if (gpu::available())
             ImGui::Text("GPU textures: %s in use, %s pooled", gigabytes(gpu::bytesInUse()).c_str(),
                         gigabytes(gpu::bytesPooled()).c_str());
-        if (low) ImGui::TextUnformatted("Memory is nearly full: Windows swaps to disk, which slows everything down.");
+        if (low) ImGui::TextUnformatted("Memory is nearly full: the system swaps to disk, which slows everything down.");
         ImGui::EndTooltip();
     }
 }

@@ -41,7 +41,7 @@ Each workspace keeps its own arrangement of panels, and Refractory reopens the l
   just happened. On the right, an AI mask being computed (with its progress), then the render:
   Ready or Rendering, the device (GPU or CPU), how long the last evaluation took and the
   preview's size, then Refractory's memory and the whole computer's RAM and CPU use. Hover it for
-  details. The RAM turns orange when it is nearly full: Windows then swaps to disk,
+  details. The RAM turns orange when it is nearly full: the system then swaps to disk,
   which slows everything down.
 
 Every panel is a tab that can be dragged. Drop it on the edge of another panel to dock it there,
@@ -1224,7 +1224,8 @@ with the matte applied as alpha.
 - Lightroom's Select Subject: an AI model finds the main subject of the photo (people, animals,
   objects in front) and the node outputs it as a mask. Wire the photo into **Image**.
 - The model isn't part of Refractory.exe. The first time, the Inspector offers to download it
-  (about 240 MB with the AI runtime, once; stored in `%APPDATA%\Refractory\models`). Until then the
+  (about 240 MB with the AI runtime, once; stored in `%APPDATA%\Refractory\models`, or
+  `~/.config/Refractory/models` on Linux). Until then the
   mask is empty. `Refractory.exe --install-model subject` downloads it from the command line.
 - The model sees a 1024 x 1024 copy of the photo, so it runs once per picture, not per pixel:
   about a minute on a laptop CPU, a second or two on a good GPU (Edit > Preferences >
@@ -1600,7 +1601,8 @@ inside a group is named after the group (**Look: Add Invert**).
 ## Preferences
 
 **Edit > Preferences** holds the settings that belong to you rather than to a project. They are
-saved straight away, in `%APPDATA%\Refractory\preferences.json`.
+saved straight away, in `%APPDATA%\Refractory\preferences.json` (on Linux,
+`~/.config/Refractory/preferences.json`; the other `%APPDATA%` folders below are there too).
 
 - **Interface:** **Resolution Scale** (as in Blender: text and controls from 80% to 150%, on top
   of Windows' own display scaling), the layout preset, whether the Inspector is an overlay or a

@@ -16,7 +16,7 @@ inside the app.
 The AI masks (Select Subject, Select Sky, Select People, Select Landscape, Select Objects)
 download their models on first use, from the Inspector: about 240 MB for Subject, 190 MB for Sky,
 340 MB for People and 110 MB for Landscape and Objects (one model), into
-`%APPDATA%\Refractory\models`. The People and scene models' licences allow non-commercial use only.
+`%APPDATA%\Refractory\models` (`~/.config/Refractory/models` on Linux). The People and scene models' licences allow non-commercial use only.
 
 ## Build (Windows)
 
@@ -51,6 +51,28 @@ The Release exe is statically linked, so no extra DLLs are needed to run it.
 
 Always build into the one `build/` folder. Rebuilding works while `build\Refractory.exe` is open: the
 running copy is renamed to `Refractory.old-*.exe` and deleted by a later build once it has closed.
+
+## Build (Linux)
+
+Releases are Windows only, but Refractory builds and runs on Linux (tested on Debian 13 with
+sway). The same `build/` folder and commands apply, with `./build/Refractory` for the exe. Debian
+and Ubuntu packages:
+
+```
+sudo apt install build-essential cmake ninja-build pkg-config nasm libgl-dev \
+    libwayland-dev wayland-protocols libxkbcommon-dev \
+    libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+sudo apt install curl fontconfig zenity   # at run time: model downloads, fonts, file dialogs
+```
+
+- GLFW is built for both Wayland and X11 and picks the session's at startup. On Wayland,
+  Refractory reads trackpad pinches itself (`src/ui/WaylandGestures.cpp`).
+- File dialogs use `zenity` (or `kdialog`); the UI font is found with `fc-match`; downloads
+  (AI models, lens profiles) run `curl`.
+- Settings, presets and models live in `~/.config/Refractory` (or `$XDG_CONFIG_HOME/Refractory`)
+  instead of `%APPDATA%\Refractory`.
+- The AI masks run on the CPU (ONNX Runtime's Linux build); the GPU (DirectML) option is Windows only.
+- The golden hashes are per maths library: Linux checks against `tests/golden/linux/`.
 
 Version: `Refractory.exe --version` (also in the window title, Help menu and the exe's Properties).
 See [CHANGELOG.md](CHANGELOG.md).
@@ -168,7 +190,7 @@ Most sliders on a node are Channel inputs too. For example, Split RGB → R into
 makes the saturation follow the red channel pixel by pixel.
 
 Projects (`.refract`) are JSON. Image paths are stored relative to the project file. The panel
-layout is saved per user in `%APPDATA%\Refractory\layout.ini`.
+layout is saved per user in `%APPDATA%\Refractory\layout.ini` (`~/.config/Refractory` on Linux).
 
 Refractory was called NodeLab before 1.7. Its projects (`.nlproj`), presets (`.nlpreset`) and
 Library sidecars still open; a sidecar is renamed to `.refract` the next time its photo is saved.
