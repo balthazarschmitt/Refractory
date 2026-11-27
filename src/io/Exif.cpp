@@ -15,6 +15,12 @@
 #include "io/RawDecode.h"
 #include "io/Tiff.h"
 
+#ifndef _WIN32
+#include <ctime>
+// Windows' localtime_s(out, t) (0 on success) on top of POSIX localtime_r.
+static inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : 1; }
+#endif
+
 namespace exif {
 
 namespace {

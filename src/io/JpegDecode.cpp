@@ -38,6 +38,11 @@ struct Decoded::State {
     }
 };
 
+// stb renamed STBI_SIMD_ALIGN to STBI__SIMD_ALIGN (stb is fetched from master).
+#if !defined(STBI_SIMD_ALIGN) && defined(STBI__SIMD_ALIGN)
+#define STBI_SIMD_ALIGN STBI__SIMD_ALIGN
+#endif
+
 namespace {
 
 // The MCUs [first, last) of an interleaved baseline scan: the loop of stb's

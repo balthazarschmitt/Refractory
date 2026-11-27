@@ -1,7 +1,7 @@
 #pragma once
 // Runs the AI models (ml/Models.h) with ONNX Runtime, loaded at run time from the models folder:
-// Refractory.exe is linked statically and must start without it. The DirectML provider runs models
-// on the GPU, and the CPU takes over when it can't.
+// Refractory.exe is linked statically and must start without it. On Windows the DirectML provider
+// runs models on the GPU, and the CPU takes over when it can't; on Linux it's the CPU build.
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -22,7 +22,8 @@ bool run(const std::string& modelId, const Tensor& input, Tensor& output, std::s
          const std::atomic<bool>* cancel = nullptr);
 
 // GPU (DirectML), off by default (Preferences > AI Masks). A model whose GPU run fails falls back to
-// the CPU. Changing it drops the sessions.
+// the CPU. Changing it drops the sessions. Windows only: elsewhere useGpu() is always false.
+bool gpuSupported();
 void setUseGpu(bool on);
 bool useGpu();
 // What run() is doing, for progress displays: loading the model (seconds on the CPU) or running it.

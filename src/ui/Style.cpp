@@ -1,7 +1,10 @@
 #include "ui/Style.h"
 
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
+#include <map>
+#include <string>
 #include <string_view>
 
 #include "core/Guide.h"
@@ -23,6 +26,28 @@ bool gDirty = true;
 bool exists(const char* file) {
     std::error_code ec;
     return std::filesystem::exists(file, ec);
+}
+
+// The UI font file: the Windows font, or on Linux the closest system font that fontconfig finds
+// for `pattern` (Noto Sans / Noto Sans Mono stand in for Segoe UI / Consolas). Empty when none.
+std::string uiFont(const char* windows, [[maybe_unused]] const char* pattern) {
+#ifdef _WIN32
+    return windows;
+#else
+    static std::map<std::string, std::string> cache;
+    if (auto it = cache.find(pattern); it != cache.end()) return it->second;
+    std::string path;
+    const std::string cmd = std::string("fc-match -f '%{file}' '") + pattern + "' 2>/dev/null";
+    if (FILE* f = popen(cmd.c_str(), "r")) {
+        char buf[1024];
+        while (size_t n = fread(buf, 1, sizeof buf, f)) path.append(buf, n);
+        pclose(f);
+    }
+    // ImGui's rasterizer reads TrueType/OpenType only (not Type 1 or bitmap fonts).
+    const bool usable = path.ends_with(".ttf") || path.ends_with(".otf") || path.ends_with(".TTF") || path.ends_with(".OTF");
+    if (!usable || !exists(path.c_str())) path.clear();
+    return cache[pattern] = path;
+#endif
 }
 
 // Merges the icons into the font just added, centred on its line. Lucide's line box is its em, so
@@ -66,8 +91,12 @@ void build(float dpi) {
     // Segoe UI Variable (Windows 11's UI font), or Segoe UI where it's missing (Windows 10). It's
     // a variable font and ImGui's rasterizer reads only its default instance, Text Regular, which
     // is the one Windows uses for UI text.
-    const char* regular = exists("C:/Windows/Fonts/SegUIVar.ttf") ? "C:/Windows/Fonts/SegUIVar.ttf" : "C:/Windows/Fonts/segoeui.ttf";
-    const char* semibold = "C:/Windows/Fonts/seguisb.ttf";
+    const std::string regularFile = uiFont(exists("C:/Windows/Fonts/SegUIVar.ttf") ? "C:/Windows/Fonts/SegUIVar.ttf" : "C:/Windows/Fonts/segoeui.ttf", "Noto Sans:regular");
+    const std::string semiboldFile = uiFont("C:/Windows/Fonts/seguisb.ttf", "Noto Sans:semibold");
+    const std::string boldFile = uiFont("C:/Windows/Fonts/segoeuib.ttf", "Noto Sans:bold");
+    const std::string codeFile = uiFont("C:/Windows/Fonts/consola.ttf", "Noto Sans Mono:regular");
+    const char* regular = regularFile.c_str();
+    const char* semibold = semiboldFile.c_str();
     auto face = [&](const char* file, float px, bool icons) -> ImFont* {
         ImFont* f = exists(file) ? io.Fonts->AddFontFromFileTTF(file, px * s) : nullptr;
         if (!f) {
@@ -97,11 +126,11 @@ void build(float dpi) {
             return exists(file) ? io.Fonts->AddFontFromFileTTF(file, size * s, nullptr, ranges.Data) : nullptr;
         };
         GuideFonts gf;
-        gf.bold = load("C:/Windows/Fonts/segoeuib.ttf", 17.0f);
-        gf.h1 = load("C:/Windows/Fonts/segoeuib.ttf", 30.0f);
-        gf.h2 = load("C:/Windows/Fonts/segoeuib.ttf", 24.0f);
-        gf.h3 = load("C:/Windows/Fonts/segoeuib.ttf", 20.0f);
-        gf.code = load("C:/Windows/Fonts/consola.ttf", 16.0f);
+        gf.bold = load(boldFile.c_str(), 17.0f);
+        gf.h1 = load(boldFile.c_str(), 30.0f);
+        gf.h2 = load(boldFile.c_str(), 24.0f);
+        gf.h3 = load(boldFile.c_str(), 20.0f);
+        gf.code = load(codeFile.c_str(), 16.0f);
         setGuideFonts(gf);
     }
     io.Fonts->Build();

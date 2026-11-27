@@ -23,7 +23,9 @@ const std::vector<ModelSpec>& catalogue() {
     // ONNX Runtime's DirectML build runs on any DirectX 12 GPU and falls back to the CPU. Only the
     // two DLLs are read out of the NuGet packages (their range requests), about 15 MB instead of
     // the packages' 210 MB. The Hugging Face link is pinned to a revision.
+    // On Linux it's the CPU build's shared library from the plain ONNX Runtime package (8 MB).
     static const std::vector<ModelSpec> list = {
+#ifdef _WIN32
         {kRuntime, "AI runtime", "ONNX Runtime 1.24.4 with DirectML 1.15.4 (Microsoft)", "MIT",
          {{"onnxruntime.dll",
            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/"
@@ -34,6 +36,13 @@ const std::vector<ModelSpec>& catalogue() {
            "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
            "bin/x64-win/DirectML.dll", 18527776, 9332741,
            "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"}}},
+#else
+        {kRuntime, "AI runtime", "ONNX Runtime 1.24.4, CPU (Microsoft)", "MIT",
+         {{"libonnxruntime.so",
+           "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.24.4/microsoft.ml.onnxruntime.1.24.4.nupkg",
+           "runtimes/linux-x64/native/libonnxruntime.so", 22159232, 7950245,
+           "d132535d051344ff5c64c9c200004150559049a81ed330eb4422c1962fb6b7e4"}}},
+#endif
         {"subject", "Subject model", "BiRefNet general lite (Zheng et al.), ONNX export from rembg", "MIT",
          {{"birefnet-general-lite.onnx",
            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/"
@@ -96,9 +105,8 @@ std::string folder() {
     if (!folderOverride().empty()) {
         p = u8ToPath(folderOverride());
     } else {
-#ifdef _WIN32
+        // %APPDATA%\Refractory\models, or ~/.config/Refractory/models on Linux.
         if (const fs::path a = appDataDir(); !a.empty()) p = a / "models";
-#endif
         if (p.empty()) p = fs::current_path() / "models";
     }
     std::error_code ec;

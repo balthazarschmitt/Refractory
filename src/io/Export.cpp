@@ -29,6 +29,12 @@
 #include "nodes/io/IONodes.h"
 #include "nodes/utility/UtilityNodes.h"
 
+#ifndef _WIN32
+#include <ctime>
+// Windows' localtime_s(out, t) (0 on success) on top of POSIX localtime_r.
+static inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : 1; }
+#endif
+
 namespace fs = std::filesystem;
 
 SaveOptions ExportSettings::saveOptions(const std::string& source, int w, int h) const {

@@ -35,6 +35,15 @@ const float* px(const Value& v, size_t i = 0) {
     return (*p)->pixel(i);
 }
 
+// px(evalOut(...)): the temporary Value may hold the only reference to the image, which is freed
+// at the end of the full expression, leaving the returned pointer dangling (Windows' heap kept
+// the old pixels; glibc overwrites them). Keep the last temporary alive until the next call.
+const float* px(Value&& v, size_t i = 0) {
+    static Value keep;
+    keep = std::move(v);
+    return px(static_cast<const Value&>(keep), i);
+}
+
 float ch(const Value& v, size_t i = 0) {
     ChannelPtr c = toChannel(v);
     REQUIRE(c);

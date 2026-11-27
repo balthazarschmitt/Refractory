@@ -121,10 +121,159 @@ std::optional<std::string> folderDialog(const char* title) {
 }
 
 #else
-std::optional<std::string> openFileDialog(const char*, const char*) { return std::nullopt; }
-std::optional<std::string> saveFileDialog(const char*, const char*, const char*) { return std::nullopt; }
-std::vector<std::string> openFilesDialog(const char*, const char*) { return {}; }
-std::optional<std::string> folderDialog(const char*) { return std::nullopt; }
+// Linux: KDE's dialog through kdialog, or GTK's through zenity. Both run as a child process and
+// print the chosen path(s), one per line; a non-zero exit means cancelled.
+#include <spawn.h>
+#include <cerrno>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+
+extern char** environ;
+
+namespace {
+
+bool haveTool(const char* name) {
+    const char* path = std::getenv("PATH");
+    std::string dirs = path ? path : "/usr/bin:/bin";
+    size_t start = 0;
+    while (start <= dirs.size()) {
+        size_t end = dirs.find(':', start);
+        if (end == std::string::npos) end = dirs.size();
+        const std::string file = dirs.substr(start, end - start) + "/" + name;
+        if (access(file.c_str(), X_OK) == 0) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// Runs argv, returns its stdout split into lines; nullopt if it couldn't start or exited non-zero.
+std::optional<std::vector<std::string>> runLines(const std::vector<std::string>& args) {
+    int fds[2];
+    if (pipe(fds) != 0) return std::nullopt;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    std::vector<char*> argv;
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    const int rc = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (rc != 0) {
+        close(fds[0]);
+        return std::nullopt;
+    }
+    std::string out;
+    char buf[4096];
+    for (ssize_t n; (n = read(fds[0], buf, sizeof buf)) != 0;) {
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        out.append(buf, size_t(n));
+    }
+    close(fds[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start < out.size()) {
+        size_t end = out.find('\n', start);
+        if (end == std::string::npos) end = out.size();
+        if (end > start) lines.push_back(out.substr(start, end - start));
+        start = end + 1;
+    }
+    return lines;
+}
+
+// "Images|*.png;*.jpg|All files|*.*" -> {{"Images", "*.png *.jpg"}, {"All files", "*"}}
+std::vector<std::pair<std::string, std::string>> parseFilter(const char* filter) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (const char* p = filter ? filter : ""; *p; ++p) {
+        if (*p == '|') {
+            parts.push_back(cur);
+            cur.clear();
+        } else cur += *p;
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    std::vector<std::pair<std::string, std::string>> out;
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+        std::string pat = parts[i + 1];
+        for (auto& c : pat)
+            if (c == ';') c = ' ';
+        if (pat == "*.*") pat = "*";
+        out.emplace_back(parts[i], pat);
+    }
+    return out;
+}
+
+enum class Mode { Open, OpenMany, Save, Folder };
+
+std::optional<std::vector<std::string>> run(Mode mode, const char* title, const char* filter) {
+    const auto filters = parseFilter(filter);
+    std::vector<std::string> args;
+    if (haveTool("kdialog")) {
+        args = {"kdialog", "--title", title ? title : ""};
+        switch (mode) {
+        case Mode::Open: args.push_back("--getopenfilename"); break;
+        case Mode::OpenMany: args.insert(args.end(), {"--multiple", "--separate-output", "--getopenfilename"}); break;
+        case Mode::Save: args.push_back("--getsavefilename"); break;
+        case Mode::Folder: args.push_back("--getexistingdirectory"); break;
+        }
+        args.push_back(":refractory");  // remembers the last folder used
+        if (mode != Mode::Folder && !filters.empty()) {
+            std::string f;
+            for (const auto& [label, pat] : filters) f += (f.empty() ? "" : "\n") + pat + "|" + label;
+            args.push_back(f);
+        }
+    } else if (haveTool("zenity")) {
+        args = {"zenity", "--file-selection", std::string("--title=") + (title ? title : "")};
+        if (mode == Mode::OpenMany) args.insert(args.end(), {"--multiple", "--separator=\n"});
+        if (mode == Mode::Save) args.insert(args.end(), {"--save", "--confirm-overwrite"});
+        if (mode == Mode::Folder) args.push_back("--directory");
+        for (const auto& [label, pat] : filters) args.push_back("--file-filter=" + label + " | " + pat);
+    } else {
+        return std::nullopt;
+    }
+    auto lines = runLines(args);
+    if (!lines || lines->empty()) return std::nullopt;
+    return lines;
+}
+
+}  // namespace
+
+std::optional<std::string> openFileDialog(const char* title, const char* filter) {
+    auto r = run(Mode::Open, title, filter);
+    if (!r) return std::nullopt;
+    return r->front();
+}
+
+std::optional<std::string> saveFileDialog(const char* title, const char* filter, const char* defaultExt) {
+    auto r = run(Mode::Save, title, filter);
+    if (!r) return std::nullopt;
+    std::string path = r->front();
+    if (defaultExt && *defaultExt && std::filesystem::path(path).extension().empty())
+        path += std::string(".") + (defaultExt[0] == '.' ? defaultExt + 1 : defaultExt);
+    return path;
+}
+
+std::vector<std::string> openFilesDialog(const char* title, const char* filter) {
+    auto r = run(Mode::OpenMany, title, filter);
+    return r ? *r : std::vector<std::string>{};
+}
+
+std::optional<std::string> folderDialog(const char* title) {
+    auto r = run(Mode::Folder, title, nullptr);
+    if (!r) return std::nullopt;
+    return r->front();
+}
 #endif
 
 namespace {

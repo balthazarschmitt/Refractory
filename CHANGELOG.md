@@ -3,6 +3,22 @@
 Refractory uses [semantic versioning](https://semver.org): minor versions add
 features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
 
+## Unreleased
+
+### Added
+- **Trackpad navigation:** two-finger scrolling pans the Node Editor, the viewers and the
+  Library's compare view, and Ctrl+scroll zooms. A mouse wheel still zooms. Auto (the default)
+  tells the two apart; Preferences > Interface > Input > Scrolling can force either.
+- **Pinch to zoom on Wayland:** a trackpad pinch zooms the Node Editor, the viewers and the
+  Library's compare view around the cursor (GLFW has no gestures there, so Refractory reads the
+  compositor's pointer-gestures protocol itself).
+- **AI masks on Linux:** the AI runtime is ONNX Runtime's CPU build (`libonnxruntime.so`), and
+  models are kept in `~/.config/Refractory/models`. The GPU (DirectML) option stays Windows only.
+
+### Fixed
+- **Wayland:** panels no longer float out into their own OS windows. Wayland doesn't let apps
+  place windows, so menus, tooltips and dragged-out panels opened as stray tiled windows.
+
 ## 1.10.0 (2026-10-08)
 
 ### Added

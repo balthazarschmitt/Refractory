@@ -394,6 +394,9 @@ if(WIN32)
     target_compile_definitions(refractory_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
     # winhttp: AI model downloads (src/ml/Http.cpp); shell32: the Recycle Bin (src/io/Library.cpp)
     target_link_libraries(refractory_core PUBLIC winhttp shell32)
+else()
+    # dlopen: ONNX Runtime is loaded at run time (src/ml/Onnx.cpp)
+    target_link_libraries(refractory_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
 # ---------------------------------------------------------------- application
@@ -416,8 +419,36 @@ add_executable(Refractory
     src/ui/ParamWidgets.cpp
     src/ui/SliderTrack.cpp
     src/ui/ViewerOverlay.cpp
-    src/ui/NodeInspectors.cpp)
+    src/ui/NodeInspectors.cpp
+    src/ui/WaylandGestures.cpp)
 target_link_libraries(Refractory PRIVATE refractory_core imgui)
+# Trackpad pinch on Wayland (src/ui/WaylandGestures.cpp): GLFW has no gestures, so the app reads the
+# pointer-gestures protocol itself. Without wayland-scanner and wayland-protocols it builds without.
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    find_program(WAYLAND_SCANNER wayland-scanner)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+        pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+    endif()
+    set(_gestures_xml ${WAYLAND_PROTOCOLS_DIR}/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml)
+    if(WAYLAND_SCANNER AND WAYLAND_CLIENT_FOUND AND EXISTS "${_gestures_xml}")
+        set(_gen ${CMAKE_BINARY_DIR}/generated)
+        add_custom_command(OUTPUT ${_gen}/pointer-gestures-unstable-v1-client-protocol.h
+            COMMAND ${WAYLAND_SCANNER} client-header ${_gestures_xml} ${_gen}/pointer-gestures-unstable-v1-client-protocol.h
+            DEPENDS ${_gestures_xml})
+        add_custom_command(OUTPUT ${_gen}/pointer-gestures-unstable-v1-protocol.c
+            COMMAND ${WAYLAND_SCANNER} private-code ${_gestures_xml} ${_gen}/pointer-gestures-unstable-v1-protocol.c
+            DEPENDS ${_gestures_xml})
+        target_sources(Refractory PRIVATE ${_gen}/pointer-gestures-unstable-v1-client-protocol.h
+            ${_gen}/pointer-gestures-unstable-v1-protocol.c)
+        target_include_directories(Refractory PRIVATE ${_gen})
+        target_compile_definitions(Refractory PRIVATE REFRACTORY_WAYLAND_GESTURES)
+        target_link_libraries(Refractory PRIVATE PkgConfig::WAYLAND_CLIENT)
+    else()
+        message(STATUS "Wayland pinch gestures off (needs wayland-scanner, wayland-client and wayland-protocols)")
+    endif()
+endif()
 refractory_allow_relink(Refractory)
 if(WIN32)
     enable_language(RC)

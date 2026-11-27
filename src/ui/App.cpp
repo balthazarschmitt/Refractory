@@ -51,6 +51,14 @@
 #include "ui/UiItems.h"
 #include "ui/UiScript.h"
 #include "ui/Widgets.h"
+#include "ui/ScrollInput.h"
+#include "ui/WaylandGestures.h"
+
+#ifndef _WIN32
+#include <ctime>
+// Windows' localtime_s(out, t) (0 on success) on top of POSIX localtime_r.
+static inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : 1; }
+#endif
 
 namespace fs = std::filesystem;
 
@@ -123,6 +131,7 @@ void App::loadPreferences() {
         editor_.showTimings = j.value("nodeTimings", editor_.showTimings);
         editor_.showMinimap = j.value("minimap", editor_.showMinimap);
         reduceMotion_ = j.value("reduceMotion", reduceMotion_);
+        scrollinput::setMode(j.value("scrolling", int(scrollinput::Auto)));
         autosave_ = j.value("autosave", autosave_);
         autosaveMinutes_ = std::clamp(j.value("autosaveMinutes", autosaveMinutes_), 1, 120);
         if (const auto cl = j.find("customLayouts"); cl != j.end() && cl->is_array())
@@ -203,6 +212,7 @@ void App::savePreferences() const {
                         {"nodeTimings", editor_.showTimings},
                         {"minimap", editor_.showMinimap},
                         {"reduceMotion", reduceMotion_},
+                        {"scrolling", scrollinput::mode()},
                         {"autosave", autosave_},
                         {"autosaveMinutes", autosaveMinutes_},
                         {"layout", layoutName(layoutPreset_)},
@@ -276,6 +286,10 @@ int App::run(const RunOptions& opt) {
         glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
         glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     }
+#ifdef GLFW_WAYLAND_APP_ID
+    // Wayland: matches refractory.desktop, so launchers and taskbars show the app's icon.
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "refractory");
+#endif
     window_ = glfwCreateWindow(1600, 900, "Refractory", nullptr, nullptr);
     if (!window_) {
         std::fprintf(stderr, "failed to create window (OpenGL 3.0 required)\n");
@@ -294,7 +308,13 @@ int App::run(const RunOptions& opt) {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     // Panels can be dragged out of the main window into their own OS windows (not in test runs,
     // which need a deterministic single-window frame).
-    if (!automated_) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    // Not on Wayland: it lets no client place or locate its windows, so floating panels, menus
+    // and tooltips would open as new tiled windows at random spots (ImGui 1.92 disables it too).
+    bool wayland = false;
+#ifdef GLFW_PLATFORM_WAYLAND
+    wayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#endif
+    if (!automated_ && !wayland) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
 
     // Layout persists per user; automated runs always start from the default layout.
@@ -318,6 +338,12 @@ int App::run(const RunOptions& opt) {
     // Fonts and sizes are built before the first frame (style::build), once preferences have set
     // the UI scale.
 
+    // Sorts each scroll into mouse wheel or trackpad (ui/ScrollInput.h). Set before ImGui's
+    // backend, which chains to it. Test runs leave it out, so scripted wheels always zoom.
+    if (!automated_)
+        glfwSetScrollCallback(window_, [](GLFWwindow*, double x, double y) { scrollinput::feed(x, y); });
+    // Trackpad pinch to zoom on Wayland, where GLFW has no gestures. Not in test runs either.
+    if (!automated_) waylandgestures::init(window_);
     // While a script runs, OS input is not forwarded to ImGui so the real mouse can't interfere.
     ImGui_ImplGlfw_InitForOpenGL(window_, !script.active());
     uiitems::setRecording(script.active());
@@ -379,6 +405,7 @@ int App::run(const RunOptions& opt) {
             inFrame_ = true;
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
+            scrollinput::newFrame();
             ImGui::NewFrame();
             drawFrame();
             ImGui::Render();
@@ -409,6 +436,7 @@ int App::run(const RunOptions& opt) {
             uiitems::endFrame();
             shotPath = script.step(idle(), quit_);
         }
+        scrollinput::newFrame();
         ImGui::NewFrame();
         drawFrame();
         ImGui::Render();
@@ -2932,10 +2960,14 @@ bool App::drawAiSettings() {
     bool changed = false;
     ImGui::TextDisabled("Device");
     if (ImGui::RadioButton("CPU##ai", !ml::useGpu())) changed = ml::useGpu(), ml::setUseGpu(false);
+    ImGui::BeginDisabled(!ml::gpuSupported());
     if (ImGui::RadioButton("GPU (DirectML)##ai", ml::useGpu())) changed = !ml::useGpu(), ml::setUseGpu(true);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Much faster on a dedicated graphics card. Integrated GPUs can take minutes to load a\n"
-                          "model or run out of memory; a model that fails there runs on the CPU instead.");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(ml::gpuSupported()
+                              ? "Much faster on a dedicated graphics card. Integrated GPUs can take minutes to load a\n"
+                                "model or run out of memory; a model that fails there runs on the CPU instead."
+                              : "DirectML is Windows only: here the models run on the CPU.");
     ImGui::TextDisabled("Models (in %s)", ml::folder().c_str());
     const bool installing = ml::installState().running;
     for (const ml::ModelSpec& m : ml::catalogue()) {
@@ -3066,6 +3098,19 @@ void App::drawPreferencesWindow() {
             ImGui::SeparatorText("Motion");
             changed |= ImGui::Checkbox("Reduce Motion", &reduceMotion_);
             ImGui::TextDisabled("Framing the graph (Home, \".\") jumps instead of gliding.");
+            ImGui::SeparatorText("Input");
+            ImGui::SetNextItemWidth(combo);
+            if (ImGui::BeginCombo("Scrolling", scrollinput::modeName(scrollinput::mode()))) {
+                for (int m = 0; m < scrollinput::kModeCount; ++m)
+                    if (ImGui::Selectable(scrollinput::modeName(m), scrollinput::mode() == m)) {
+                        scrollinput::setMode(m);
+                        changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::TextDisabled("Mouse Wheel: the wheel zooms the graph and images.\n"
+                                "Trackpad: two-finger scroll pans them, Ctrl+scroll zooms.\n"
+                                "Auto tells them apart by how each scroll moves.");
             break;
         }
         case 1: {  // Themes

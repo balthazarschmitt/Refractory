@@ -30,6 +30,13 @@ const float* px(const Value& v) {
     return (*p)->pixel(0);
 }
 
+// See test_nodes.cpp: keeps a temporary's image alive so the returned pointer stays valid.
+const float* px(Value&& v) {
+    static Value keep;
+    keep = std::move(v);
+    return px(static_cast<const Value&>(keep));
+}
+
 LayerStackNode* stack(Graph& g) {
     auto* ls = dynamic_cast<LayerStackNode*>(g.addNode(LayerStackNode::kType));
     REQUIRE(ls);

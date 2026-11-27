@@ -1,3 +1,4 @@
+#include "ui/ScrollInput.h"
 #include "ui/NodeEditor.h"
 
 #include <algorithm>
@@ -1465,9 +1466,21 @@ NodeEditor::Result NodeEditor::draw(Graph& g, int& selected, int& preview, int& 
     }
 
     // ---- zoom around the cursor
-    if (mouseInCanvas && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive()) {
+    // (A trackpad's scroll pans instead, and Ctrl+scroll zooms: ui/ScrollInput.h.)
+    // A pinch zooms by the fingers' spread.
+    const bool padPan = scrollinput::trackpad() && !io.KeyCtrl;
+    float zoomBy = 1.0f;
+    if (mouseInCanvas && scrollinput::pinch() != 1.0f && !ImGui::IsAnyItemActive()) {
+        zoomBy = scrollinput::pinch();
+    } else if (mouseInCanvas && padPan && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f) && !ImGui::IsAnyItemActive()) {
+        pan_.x += io.MouseWheelH * scrollinput::kPanPixels;
+        pan_.y += io.MouseWheel * scrollinput::kPanPixels;
+    } else if (mouseInCanvas && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive()) {
+        zoomBy = std::pow(1.15f, io.MouseWheel);
+    }
+    if (zoomBy != 1.0f) {
         ImVec2 gp = toGrid(mouse);
-        zoom_ = std::clamp(zoom_ * std::pow(1.15f, io.MouseWheel), kMinZoom, kMaxZoom);
+        zoom_ = std::clamp(zoom_ * zoomBy, kMinZoom, kMaxZoom);
         pan_ = ImVec2(mouse.x - origin_.x - gp.x * zoom_, mouse.y - origin_.y - gp.y * zoom_);
     }
 
@@ -1712,8 +1725,14 @@ void NodeEditor::drawAddMenu(Graph& g, Result& r) {
             if (wheelMenu_ != m.name) wheelMenu_ = m.name, wheelSel_ = -1;
             const int n = int(shown.size());
             int step = 0;
-            if (io.MouseWheel != 0 && (GImGui->HoveredWindow == menuWin || GImGui->HoveredWindow == sub))
-                step = io.MouseWheel < 0 ? 1 : -1;
+            if (io.MouseWheel != 0 && (GImGui->HoveredWindow == menuWin || GImGui->HoveredWindow == sub)) {
+                // A trackpad sends a stream of fractions: one step per wheel detent's worth.
+                wheelAcc_ = scrollinput::trackpad() ? wheelAcc_ + io.MouseWheel : io.MouseWheel;
+                if (std::abs(wheelAcc_) >= 1.0f || !scrollinput::trackpad()) {
+                    step = wheelAcc_ < 0 ? 1 : -1;
+                    wheelAcc_ = 0.0f;
+                }
+            }
             if (step) wheelSel_ = wheelSel_ < 0 ? (step > 0 ? 0 : n - 1) : std::clamp(wheelSel_ + step, 0, n - 1);
             // A separator only between two shown sections, as some can be empty for a dropped wire.
             bool pendingSep = false;

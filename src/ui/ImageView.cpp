@@ -1,3 +1,4 @@
+#include "ui/ScrollInput.h"
 #include "ui/ImageView.h"
 #include "ui/Theme.h"
 
@@ -361,10 +362,22 @@ void drawImageView(const char* id, const GLTexture& tex, ViewState& view, const 
     ImGuiIO& io = ImGui::GetIO();
     const bool picking = pick && pick->image && !pick->image->empty();
     if (ImGui::IsItemHovered()) {
-        if (io.MouseWheel != 0.0f && !(io.KeyCtrl && overlay && overlay->wantsCtrlWheel())) {
+        // A trackpad's scroll pans (Ctrl+scroll zooms; ui/ScrollInput.h).
+        // A pinch zooms by the fingers' spread.
+        const bool padPan = scrollinput::trackpad() && !io.KeyCtrl;
+        float factor = 1.0f;
+        if (scrollinput::pinch() != 1.0f) {
+            factor = scrollinput::pinch();
+        } else if (padPan && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)) {
+            view.panX += io.MouseWheelH * scrollinput::kPanPixels / view.zoom;
+            view.panY += io.MouseWheel * scrollinput::kPanPixels / view.zoom;
+        } else if (io.MouseWheel != 0.0f && !(io.KeyCtrl && overlay && overlay->wantsCtrlWheel())) {
+            factor = std::pow(1.15f, io.MouseWheel);
+        }
+        if (factor != 1.0f) {
             // Zoom around the cursor: keep the image point under the mouse fixed.
             float scaleOld = fit * view.zoom;
-            float newZoom = std::clamp(view.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 64.0f);
+            float newZoom = std::clamp(view.zoom * factor, 0.1f, 64.0f);
             float scaleNew = fit * newZoom;
             float mx = io.MousePos.x - center.x, my = io.MousePos.y - center.y;
             float ix = (mx - view.panX * view.zoom) / scaleOld;  // image coords rel. to center

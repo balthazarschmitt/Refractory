@@ -12,6 +12,9 @@
 // Before windows.h: MinGW's sal.h then defines the annotations ONNX Runtime left empty.
 #include "onnxruntime_c_api.h"
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include "onnxruntime_c_api.h"
 #endif
 
 namespace ml {
@@ -31,14 +34,19 @@ struct StageScope {
 
 }  // namespace
 
+bool gpuSupported() {
+#ifdef _WIN32
+    return true;
+#else
+    return false;  // the Linux runtime is ONNX Runtime's CPU build (there's no DirectML)
+#endif
+}
 void setUseGpu(bool on) {
     if (g_useGpu.exchange(on) != on) releaseSessions();
 }
-bool useGpu() { return g_useGpu; }
+bool useGpu() { return g_useGpu && gpuSupported(); }
 bool ranOnGpu() { return g_ranOnGpu; }
 Stage stage() { return Stage(g_stage.load()); }
-
-#ifdef _WIN32
 
 namespace {
 
@@ -67,6 +75,11 @@ Runtime g_rt;
 std::map<std::string, std::shared_ptr<Session>> g_sessions;
 std::set<std::string> g_gpuFailed;  // models whose GPU run failed: the CPU runs them from then on
 
+// For calls whose failure needs no handling: frees the status they return on an error.
+void ignore(const OrtApi* api, OrtStatus* st) {
+    if (st) api->ReleaseStatus(st);
+}
+
 std::string statusText(const OrtApi* api, OrtStatus* st) {
     std::string s = api->GetErrorMessage(st);
     api->ReleaseStatus(st);
@@ -86,6 +99,9 @@ Runtime& runtime() {
         rt.error = "The AI runtime isn't installed";
         return rt;
     }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    GetApiBase getApiBase = nullptr;
+#ifdef _WIN32
     // DirectML.dll first, by full path: ONNX Runtime then gets this copy rather than the older
     // one in System32, which it can't use.
     for (const FileSpec& f : spec->files)
@@ -98,11 +114,23 @@ Runtime& runtime() {
         rt.error = "Couldn't load onnxruntime.dll (error " + std::to_string(GetLastError()) + ")";
         return rt;
     }
-    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-    auto getApiBase = reinterpret_cast<GetApiBase>(reinterpret_cast<void*>(GetProcAddress(ort, "OrtGetApiBase")));
+    getApiBase = reinterpret_cast<GetApiBase>(reinterpret_cast<void*>(GetProcAddress(ort, "OrtGetApiBase")));
+#else
+    // By full path, so the downloaded copy is used rather than any system one. RTLD_LOCAL keeps
+    // its symbols (and its libstdc++ use) to itself.
+    void* ort = nullptr;
+    for (const FileSpec& f : spec->files)
+        if (std::string(f.name) == "libonnxruntime.so") ort = dlopen(filePath(f).c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!ort) {
+        const char* why = dlerror();
+        rt.error = std::string("Couldn't load libonnxruntime.so") + (why ? std::string(": ") + why : "");
+        return rt;
+    }
+    getApiBase = reinterpret_cast<GetApiBase>(dlsym(ort, "OrtGetApiBase"));
+#endif
     const OrtApi* api = getApiBase ? getApiBase()->GetApi(ORT_API_VERSION) : nullptr;
     if (!api) {
-        rt.error = "onnxruntime.dll is the wrong version";
+        rt.error = "The AI runtime is the wrong version";
         return rt;
     }
     if (OrtStatus* st = api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "Refractory", &rt.env)) {
@@ -127,26 +155,27 @@ std::shared_ptr<Session> session(const std::string& id, std::string& err) {
         err = std::string(spec ? spec->title : "The model") + " isn't installed";
         return nullptr;
     }
-    const std::wstring path = u8ToPath(filePath(spec->files[0])).wstring();
+    // ORTCHAR_T is wchar_t on Windows and char elsewhere.
+    const std::basic_string<ORTCHAR_T> path = u8ToPath(filePath(spec->files[0])).native();
     auto s = std::make_shared<Session>();
     // GPU first (when wanted), then the CPU if DirectML can't take the model.
-    for (int attempt = g_useGpu && !g_gpuFailed.count(id) ? 0 : 1; attempt < 2 && !s->session; ++attempt) {
+    for (int attempt = useGpu() && !g_gpuFailed.count(id) ? 0 : 1; attempt < 2 && !s->session; ++attempt) {
         OrtSessionOptions* so = nullptr;
         if (OrtStatus* st = api->CreateSessionOptions(&so)) {
             err = statusText(api, st);
             return nullptr;
         }
-        api->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL);
+        ignore(api, api->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL));
         // Idle workers sleep rather than spin, so they don't slow the nodes evaluated after a run.
-        api->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0");
+        ignore(api, api->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"));
         // Without the arena, a run's buffers go back to the system as it ends rather than staying
         // reserved at their peak (BiRefNet's is about 4 GB); it measured no slower.
-        api->DisableCpuMemArena(so);
+        ignore(api, api->DisableCpuMemArena(so));
         bool ok = true;
         if (attempt == 0) {
             // DirectML needs sequential execution without memory patterns.
-            api->DisableMemPattern(so);
-            api->SetSessionExecutionMode(so, ORT_SEQUENTIAL);
+            ignore(api, api->DisableMemPattern(so));
+            ignore(api, api->SetSessionExecutionMode(so, ORT_SEQUENTIAL));
             const void* p = nullptr;
             OrtStatus* st = api->GetExecutionProviderApi("DML", ORT_API_VERSION, &p);
             if (!st && p) st = static_cast<const DmlApiStart*>(p)->SessionOptionsAppendExecutionProvider_DML(so, 0);
@@ -171,15 +200,15 @@ std::shared_ptr<Session> session(const std::string& id, std::string& err) {
     if (!s->session) return nullptr;
     err.clear();
     OrtAllocator* alloc = nullptr;
-    api->GetAllocatorWithDefaultOptions(&alloc);
+    ignore(api, api->GetAllocatorWithDefaultOptions(&alloc));
     char* name = nullptr;
     if (!api->SessionGetInputName(s->session, 0, alloc, &name)) {
         s->input = name;
-        api->AllocatorFree(alloc, name);
+        ignore(api, api->AllocatorFree(alloc, name));
     }
     if (!api->SessionGetOutputName(s->session, 0, alloc, &name)) {
         s->output = name;
-        api->AllocatorFree(alloc, name);
+        ignore(api, api->AllocatorFree(alloc, name));
     }
     OrtTypeInfo* ti = nullptr;
     if (!api->SessionGetInputTypeInfo(s->session, 0, &ti)) {
@@ -187,7 +216,7 @@ std::shared_ptr<Session> session(const std::string& id, std::string& err) {
         size_t n = 0;
         if (!api->CastTypeInfoToTensorInfo(ti, &tsi) && tsi && !api->GetDimensionsCount(tsi, &n)) {
             s->inputShape.resize(n);
-            api->GetDimensions(tsi, s->inputShape.data(), n);
+            ignore(api, api->GetDimensions(tsi, s->inputShape.data(), n));
         }
         api->ReleaseTypeInfo(ti);
     }
@@ -258,7 +287,7 @@ bool runOnce(const std::string& modelId, const Tensor& input, Tensor& output, st
         return false;
     }
     OrtRunOptions* ro = nullptr;
-    api->CreateRunOptions(&ro);
+    ignore(api, api->CreateRunOptions(&ro));
     // A run takes seconds on the CPU: a watcher stops it when the evaluation is cancelled.
     std::atomic<bool> done{false};
     std::thread watcher;
@@ -266,7 +295,7 @@ bool runOnce(const std::string& modelId, const Tensor& input, Tensor& output, st
         watcher = std::thread([&] {
             while (!done) {
                 if (cancel->load()) {
-                    api->RunOptionsSetTerminate(ro);
+                    ignore(api, api->RunOptionsSetTerminate(ro));
                     return;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -336,18 +365,5 @@ void releaseSessions() {
     g_gpuFailed.clear();  // a new choice of device gets a new try
 }
 
-#else
-
-std::vector<int64_t> inputShape(const std::string&, std::string& err) {
-    err = "AI models need Windows";
-    return {};
-}
-bool run(const std::string&, const Tensor&, Tensor&, std::string& err, const std::atomic<bool>*) {
-    err = "AI models need Windows";
-    return false;
-}
-void releaseSessions() {}
-
-#endif
 
 }  // namespace ml

@@ -1,3 +1,4 @@
+#include "ui/ScrollInput.h"
 #include "ui/LibraryPanel.h"
 
 #include <algorithm>
@@ -642,7 +643,11 @@ LibraryPanel::Actions LibraryPanel::drawStrip(Actions a) {
     const float dotsH = 14.0f;
     const float thumbH = cellH - dotsH, thumbW = thumbH * 1.5f, cellW = thumbW + 8.0f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f && !io.KeyCtrl)
+    // A wheel steps a whole cell; a trackpad's vertical scroll moves it smoothly (ImGui itself
+    // scrolls the strip with horizontal swipes).
+    if (ImGui::IsWindowHovered() && !io.KeyCtrl && scrollinput::trackpad() && io.MouseWheel != 0.0f)
+        ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseWheel * scrollinput::kPanPixels);
+    else if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f && !io.KeyCtrl)
         ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseWheel * cellW);
     bool first = true;
     for (int i : shown()) {
@@ -1645,7 +1650,14 @@ LibraryPanel::Actions LibraryPanel::drawCompare(bool keys) {
         const GLTexture& t = it.preview.valid() ? it.preview : it.tex;
         const float fit = t.valid() ? std::min(paneW / t.width(), paneH / t.height()) : 1.0f;
         const float w = t.valid() ? t.width() * fit * zoom_ : paneW, h = t.valid() ? t.height() * fit * zoom_ : paneH;
-        if (hovered && io.MouseWheel != 0.0f) {
+        // A trackpad's scroll pans a zoomed pair, Ctrl+scroll zooms (ui/ScrollInput.h).
+        if (hovered && scrollinput::pinch() != 1.0f) {
+            zoom_ = std::clamp(zoom_ * scrollinput::pinch(), 1.0f, 8.0f);
+            if (zoom_ <= 1.0f) centerX_ = centerY_ = 0.5f;
+        } else if (hovered && scrollinput::trackpad() && !io.KeyCtrl && zoom_ > 1.0f && w > 0 && h > 0) {
+            centerX_ = std::clamp(centerX_ - io.MouseWheelH * scrollinput::kPanPixels / w, 0.0f, 1.0f);
+            centerY_ = std::clamp(centerY_ - io.MouseWheel * scrollinput::kPanPixels / h, 0.0f, 1.0f);
+        } else if (hovered && io.MouseWheel != 0.0f && !(scrollinput::trackpad() && !io.KeyCtrl)) {
             zoom_ = std::clamp(zoom_ * std::pow(1.25f, io.MouseWheel), 1.0f, 8.0f);
             if (zoom_ <= 1.0f) centerX_ = centerY_ = 0.5f;
         }

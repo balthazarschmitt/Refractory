@@ -46,6 +46,10 @@ inline std::filesystem::path appDataDir() {
         std::error_code ec;
         return !fs::exists(dir, ec) && fs::is_directory(old, ec) ? old : dir;
     }
+#else
+    // Linux: $XDG_CONFIG_HOME/Refractory, else ~/.config/Refractory
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return fs::path(xdg) / "Refractory";
+    if (const char* home = std::getenv("HOME"); home && *home) return fs::path(home) / ".config" / "Refractory";
 #endif
     return {};
 }

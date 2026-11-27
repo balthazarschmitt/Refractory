@@ -258,6 +258,7 @@ private:
     int searchSel_ = 0;  // highlighted search result (Up/Down, Enter)
     std::string wheelMenu_;  // the Add submenu the wheel steps through, and its highlighted row
     int wheelSel_ = -1;
+    float wheelAcc_ = 0.0f;  // trackpad scroll not yet a whole step
     bool findRequested_ = false;
     char presetName_[64] = {};
     std::string presetStatus_;      // the last save's error, shown in the popup

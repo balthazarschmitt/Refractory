@@ -397,8 +397,12 @@ struct Generator {
                 // Reads anywhere in the pin's buffer: texels clamped to its edges, and the CPU's
                 // bilinear sampling (pixel centres at +0.5) on top of them.
                 const bool tex = in.kind == Kind::ImageTex || in.kind == Kind::ChannelTex;
-                accessors += "const ivec2 " + q + "size = " +
-                             (tex ? "ivec2(" + std::to_string(in.tw) + ", " + std::to_string(in.th) + ")" : std::string("uSize")) + ";\n";
+                // A global const can't be initialised from a uniform (Mesa enforces this; other
+                // drivers let it pass), so the uniform case is a macro.
+                if (tex)
+                    accessors += "const ivec2 " + q + "size = ivec2(" + std::to_string(in.tw) + ", " + std::to_string(in.th) + ");\n";
+                else
+                    accessors += "#define " + q + "size uSize\n";
                 std::string at;
                 if (in.kind == Kind::ImageTex) at = "texelFetch(" + q + "T, clamp(c, ivec2(0), " + q + "size - 1), 0)";
                 else if (in.kind == Kind::ChannelTex) at = "vec4(vec3(texelFetch(" + q + "T, clamp(c, ivec2(0), " + q + "size - 1), 0).r), 1.0)";
