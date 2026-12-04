@@ -79,7 +79,7 @@ public:
 class StepRepeatNode : public RepeatBase {
 public:
     REFRACTORY_NODE({"distort.step_repeat", "Step and Repeat", "Distort",
-                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}, {"Effect Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   makeParams(5, 80.0f, 1.0f, 0.0f, BlendOver, 1)})
 };
@@ -87,7 +87,7 @@ public:
 class EchoNode : public RepeatBase {
 public:
     REFRACTORY_NODE({"distort.echo", "Echo", "Distort",
-                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}, {"Effect Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   makeParams(12, 0.0f, 0.85f, 6.0f, BlendOver, 0)})
 };
@@ -100,7 +100,7 @@ public:
     enum { RegionX, RegionY, RegionW, RegionH, Pattern, Scale, Rotation, OffsetX, OffsetY, Gap };
     enum { Grid, MirrorPattern, Brick, HalfDrop };
     REFRACTORY_NODE({"distort.tile", "Tile", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Region X", 0.5f, 0.0f, 1.0f), ParamDesc::Float("Region Y", 0.5f, 0.0f, 1.0f),
                    ParamDesc::Float("Region Width", 0.25f, 0.01f, 1.0f), ParamDesc::Float("Region Height", 0.25f, 0.01f, 1.0f),
@@ -151,7 +151,7 @@ class DrosteNode : public Node {
 public:
     enum { CenterX, CenterY, Inner, Zoom, Twist, Rotation };
     REFRACTORY_NODE({"distort.droste", "Droste", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {centerX(), centerY(), ParamDesc::Float("Inner Size", 0.5f, 0.05f, 0.95f),
                    ParamDesc::FloatFree("Zoom", 0.0f, 0.0f, 1.0f), ParamDesc::Float("Twist", 0.0f, -2.0f, 2.0f),
@@ -197,7 +197,7 @@ class KaleidoscopeNode : public Node {
 public:
     enum { CenterX, CenterY, Segments, Rotation, SourceAngle, Zoom };
     REFRACTORY_NODE({"distort.kaleidoscope", "Kaleidoscope", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {centerX(), centerY(), ParamDesc::Int("Segments", 6, 2, 32),
                    ParamDesc::FloatFree("Rotation", 0.0f, -180.0f, 180.0f),
@@ -230,7 +230,7 @@ class MirrorNode : public Node {
 public:
     enum { CenterX, CenterY, Angle, Axes, Flip, FlipSecond };
     REFRACTORY_NODE({"distort.mirror", "Mirror", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {centerX(), centerY(), ParamDesc::FloatFree("Angle", 0.0f, -180.0f, 180.0f),
                    ParamDesc::Enum("Axes", 0, {"One", "Two"}), ParamDesc::Bool("Flip", false),
@@ -265,7 +265,7 @@ class PolarNode : public Node {
 public:
     enum { Mode, CenterX, CenterY, Rotation, Repeat };
     REFRACTORY_NODE({"distort.polar", "Polar Coordinates", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Mode", 0, {"Rectangular to Polar", "Polar to Rectangular"}), centerX(), centerY(),
                    ParamDesc::FloatFree("Rotation", 0.0f, -180.0f, 180.0f), ParamDesc::Int("Repeat", 1, 1, 16)}})

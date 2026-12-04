@@ -142,6 +142,7 @@ void App::loadPreferences() {
         reduceMotion_ = j.value("reduceMotion", reduceMotion_);
         scrollinput::setMode(j.value("scrolling", int(scrollinput::Auto)));
         autosave_ = j.value("autosave", autosave_);
+        lastProject_ = j.value("lastProject", std::string());
         autosaveMinutes_ = std::clamp(j.value("autosaveMinutes", autosaveMinutes_), 1, 120);
         if (const auto cl = j.find("customLayouts"); cl != j.end() && cl->is_array())
             for (const auto& e : *cl)
@@ -225,6 +226,7 @@ void App::savePreferences() const {
                         {"reduceMotion", reduceMotion_},
                         {"scrolling", scrollinput::mode()},
                         {"autosave", autosave_},
+                        {"lastProject", lastProject_},
                         {"autosaveMinutes", autosaveMinutes_},
                         {"layout", layoutName(layoutPreset_)},
                         {"developLayout", layoutName(developPreset_)},
@@ -1888,6 +1890,15 @@ void App::drawMainMenu() {
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New", "Ctrl+N")) requestAction(Pending::New);
         if (ImGui::MenuItem("Open Project...", "Ctrl+O")) requestAction(Pending::Open);
+        {
+            std::error_code ec;
+            const bool canOpenLast = !lastProject_.empty() && lastProject_ != projectPath_ &&
+                                     std::filesystem::is_regular_file(u8ToPath(lastProject_), ec);
+            if (ImGui::MenuItem("Open Last", nullptr, false, canOpenLast)) requestAction(Pending::OpenLast);
+            if (!lastProject_.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s%s", lastProject_.c_str(),
+                                  lastProject_ == projectPath_ ? " (open now)" : canOpenLast ? "" : " (not found)");
+        }
         if (ImGui::MenuItem("Open Folder...", "Ctrl+Shift+O")) requestAction(Pending::OpenFolder);
         if (ImGui::MenuItem("Open Video...")) requestAction(Pending::OpenVideo);
         if (ImGui::MenuItem("Save", "Ctrl+S")) saveProject(false);
@@ -2548,6 +2559,7 @@ void App::performAction(Pending action) {
         case Pending::Open:
             if (auto p = openFileDialog("Open project", kProjectFilter)) openProject(*p);
             break;
+        case Pending::OpenLast: openProject(lastProject_); break;
         case Pending::OpenFolder:
             if (auto d = folderDialog("Open folder")) openFolder(*d);
             break;
@@ -2672,7 +2684,15 @@ bool App::openProject(const std::string& path) {
     evalDirty_ = true;
     status_ = "Opened " + pathToU8(u8ToPath(path).filename());
     library_.setCurrentProject(projectPath_);
+    rememberProject(path);
     return true;
+}
+
+void App::rememberProject(const std::string& path) {
+    // Library photos' sidecars come back through their folder, not here.
+    if (path.empty() || path == lastProject_ || libraryPhotoOpen()) return;
+    lastProject_ = path;
+    savePreferences();  // now, so it survives a crash too
 }
 
 bool App::saveProject(bool saveAs) {
@@ -2692,6 +2712,7 @@ bool App::saveProject(bool saveAs) {
     modified_ = false;
     status_ = "Saved " + pathToU8(u8ToPath(path).filename());
     library_.setCurrentProject(projectPath_);
+    rememberProject(path);
     return true;
 }
 

@@ -13,7 +13,7 @@ class RgbSplitNode : public Node {
 public:
     enum { Mode, Amount, Angle, CenterX, CenterY };
     REFRACTORY_NODE({"stylize.rgb_split", "RGB Split", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Mode", 0, {"Offset", "Radial"}), ParamDesc::FloatFree("Amount", 8.0f, -100.0f, 100.0f),
                    ParamDesc::FloatFree("Angle", 0.0f, -180.0f, 180.0f).when(Mode, 0),
@@ -53,7 +53,7 @@ class ScanlineGlitchNode : public Node {
 public:
     enum { Amount, LineHeight, Density, Smoothness, ColorSplit, Wrap, Seed };
     REFRACTORY_NODE({"stylize.scanline_glitch", "Scanline Glitch", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Amount", 40.0f, 0.0f, 1000.0f), ParamDesc::Float("Line Height", 6.0f, 1.0f, 200.0f),
                    ParamDesc::Float("Density", 0.3f, 0.0f, 1.0f), ParamDesc::Float("Smoothness", 0.0f, 0.0f, 1.0f),
@@ -101,7 +101,7 @@ class BlockGlitchNode : public Node {
 public:
     enum { BlockSize, Aspect, Amount, MaxOffset, ChannelGlitch, Layers, Seed };
     REFRACTORY_NODE({"stylize.block_glitch", "Block Glitch", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Block Size", 48.0f, 4.0f, 1000.0f), ParamDesc::Float("Aspect", 3.0f, 0.1f, 10.0f),
                    ParamDesc::Float("Amount", 0.2f, 0.0f, 1.0f), ParamDesc::Float("Max Offset", 150.0f, 0.0f, 2000.0f),
@@ -149,7 +149,7 @@ class JpegGlitchNode : public Node {
 public:
     enum { Quality, BlockSize, Subsampling, Mosh, Seed };
     REFRACTORY_NODE({"stylize.jpeg_glitch", "JPEG Glitch", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Quality", 10.0f, 1.0f, 100.0f), ParamDesc::Enum("Block Size", 0, {"8", "16", "32"}),
                    ParamDesc::Bool("Chroma Subsampling", true), ParamDesc::Float("Mosh", 0.0f, 0.0f, 1.0f),

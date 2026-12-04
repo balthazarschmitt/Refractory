@@ -19,7 +19,11 @@ features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
     Halftone (Mono, CMYK, RGB), Dither (Bayer, Floyd-Steinberg, Atkinson, Random), Risograph,
     Gradient Map (with Thermal, Acid, Vaporwave and other presets), Contour Lines and ASCII.
   - On-image handles: the centre (and radius) of Kaleidoscope, Warp, Droste, Glass and others,
-    Tile's region and Slit-Scan's slit can be dragged on the Result.
+    Tile's region and Slit-Scan's slit (and where its streaks end: Length) can be dragged on the Result.
+  - **File > Open Last** reopens the project last opened or saved.
+  - Every Distort and Stylize node has a **Mask** input (Effect Mask where Mask was taken) to
+    limit it with a gradient, brush or subject mask. Slit-Scan has a **Length** for streaks that
+    stop short of the edge.
   - **Kuwahara** gains an **Anisotropic** mode whose strokes follow the picture's edges.
   - **Noise Texture** gains **W** (smoothly evolves the pattern, looping at whole numbers) and
     **Type** (fBm, Ridged, Turbulence); Voronoi Texture gains W. Noise, Voronoi and Wave take a

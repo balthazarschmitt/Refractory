@@ -82,6 +82,8 @@ marked **GPU**.
 7. **File > Save** (Ctrl+S) writes a `.refract` project file. It stores the graph and the image
    paths (relative to the project), not the pixels, so keep images next to the project.
    Projects saved by NodeLab (Refractory's name before 1.7, `.nlproj`) open as they are.
+   **File > Open Last** reopens the project you last opened or saved, to pick up where you left
+   off after restarting (hover it to see which file).
 
 ### Previewing
 
@@ -1283,6 +1285,13 @@ nodes is selected, drag its centre (and radius ring, where it has one) on the Re
 lengths and sizes are in full-resolution pixels, so the preview matches the export. Every
 setting can be keyframed in video projects.
 
+**Limiting an effect to part of the picture:** every Distort and Stylize node has a **Mask**
+input (**Effect Mask** on nodes whose Mask already selects something, such as Step and Repeat,
+Echo, Pixel Sort, Smear and Mask Smear; Gradient Map's **Factor** input does the same job). Wire a
+Linear Gradient, Radial Gradient, Brush Mask, Select Subject or any other mask into it: the effect
+shows where the mask is white, the original where it is black, and fades in between. With
+nothing wired the effect covers the whole picture.
+
 **Step and Repeat**
 - Copies of the image, or of the part a **Mask** selects, each one step further along: moved by
   **Offset X/Y**, scaled by **Scale** and turned by **Rotation** about the centre. The steps
@@ -1365,8 +1374,11 @@ setting can be keyframed in video projects.
 - One column (Horizontal) or row (Vertical) of pixels at **Position** stretched across the image,
   as a slit-scan camera smears what passes its slit. **Side** picks which side is smeared
   (After: right or below). Drag the slit on the Result.
+- **Length** is how far the streaks reach from the slit, as a fraction of the image (1: to the
+  edge). Past it the picture shows again; on the Result, thin lines mark where the streaks end
+  and drag to change it.
 - **Wobble** moves the slit along its length (Wobble Scale: how many waves) for wavy streaks;
-  **Fade** blends the streaks back into the picture towards the edge.
+  **Fade** blends the streaks back into the picture towards their end.
 
 **Mosaic**
 - Cuts the picture into cells (Voronoi shards, Triangles, Hexagons or Squares, **Cell Size**
@@ -1383,6 +1395,9 @@ setting can be keyframed in video projects.
 
 Smears, glitches and print looks. Thresholds, sorting and print screens work on brightness as
 it looks (display-encoded values), in scene-linear projects too.
+
+Like Distort's, every Stylize node takes a **Mask** (or **Effect Mask**) that limits where the
+effect shows; see "Limiting an effect to part of the picture" under Distort.
 
 **Pixel Sort**
 - Kim Asendorf's pixel sorting: along each row (Right, Left) or column (Down, Up), runs of pixels

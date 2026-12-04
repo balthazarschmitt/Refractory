@@ -237,3 +237,47 @@ TEST_CASE("textures: Noise W evolves smoothly and loops; Vector moves the patter
     uv->params[0] = "u * 0.5";
     CHECK(maxDiff(*eval(), *w0) > 0.01);
 }
+
+TEST_CASE("creative: Slit-Scan's Length stops the streaks short of the edge") {
+    Rig r;
+    Node* s = r.add("distort.slit_scan");
+    s->params[param(s, "Position")] = 0.25f;  // slit at x = 8 of 32, streaks to the right
+    ImagePtr in = r.eval(r.src), full = r.eval(s);
+    s->params[param(s, "Length")] = 0.25f;  // 8 pixels: x 8..16
+    ImagePtr part = r.eval(s);
+    for (int y = 0; y < part->h; ++y)
+        for (int x = 0; x < part->w; ++x) {
+            const size_t i = size_t(y) * part->w + x;
+            const float* want = x <= 15 ? full->pixel(i) : in->pixel(i);
+            for (int k = 0; k < 3; ++k) CHECK(part->pixel(i)[k] == doctest::Approx(want[k]).epsilon(1e-5));
+        }
+}
+
+TEST_CASE("creative: an effect mask limits a node to where it is white") {
+    Rig r;
+    Node* k = r.add("distort.kaleidoscope");
+    int mpin = -1;
+    for (int i = 0; i < int(k->info().inputs.size()); ++i)
+        if (k->info().inputs[i].effectMask) mpin = i;
+    REQUIRE(mpin >= 0);
+    ImagePtr in = r.eval(r.src), full = r.eval(k);
+    // Left half white, right half black.
+    Node* m = r.g.addNode("conv.image_expression");
+    m->params[0] = m->params[1] = m->params[2] = "1 - floor(u * 2)";
+    r.g.connect(m->id, 0, k->id, mpin);
+    ImagePtr out = r.eval(k);
+    for (int y = 0; y < out->h; ++y)
+        for (int x = 0; x < out->w; ++x) {
+            const size_t i = size_t(y) * out->w + x;
+            const float* want = x < out->w / 2 ? full->pixel(i) : in->pixel(i);
+            for (int c = 0; c < 4; ++c) CHECK(out->pixel(i)[c] == doctest::Approx(want[c]).epsilon(1e-5));
+        }
+    // Every Distort and Stylize node has one (Gradient Map's Factor input does the same job).
+    for (const auto& type : NodeRegistry::instance().types()) {
+        const NodeInfo* inf = NodeRegistry::instance().find(type);
+        if (inf->category != "Distort" && inf->category != "Stylize") continue;
+        bool has = type == "stylize.gradient_map";
+        for (const PinDesc& p : inf->inputs) has |= p.effectMask;
+        CHECK_MESSAGE(has, type);
+    }
+}

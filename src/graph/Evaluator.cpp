@@ -60,6 +60,52 @@ void upstreamOrder(const Graph& g, int nodeId, std::vector<int>& order, std::uno
 }
 }  // namespace
 
+namespace {
+
+// PinDesc::effectMask: mixes a node's result back towards its input where the mask is dark.
+void applyEffectMask(const NodeInfo& info, const std::vector<Value>& inputs, std::vector<Value>& outs) {
+    int mpin = -1, ipin = -1;
+    for (size_t i = 0; i < info.inputs.size() && i < inputs.size(); ++i) {
+        if (info.inputs[i].effectMask && !inputs[i].empty()) mpin = int(i);
+        if (ipin < 0 && info.inputs[i].type == PinType::Image) ipin = int(i);
+    }
+    if (mpin < 0) return;
+    ChannelPtr mask = toChannel(toCpu(inputs[size_t(mpin)]));
+    if (!mask || (mask->constant && mask->value >= 1.0f)) return;
+    for (Value& o : outs) {
+        o = toCpu(o);
+        int w = 0, h = 0;
+        if (!o.size(w, h) || w <= 0 || h <= 0) continue;
+        // The mask at this output's size (a mismatched one is stretched, as nodes sample inputs).
+        ChannelPtr m = mask;
+        if (!m->constant && (m->w != w || m->h != h)) m = toChannel(resampleValue(Value(mask), w, h));
+        auto at = [&](size_t i) { return std::clamp(m->constant ? m->value : m->data[i], 0.0f, 1.0f); };
+        if (const auto* img = std::get_if<ImagePtr>(&o.v); img && *img) {
+            ImagePtr src = ipin >= 0 && !inputs[size_t(ipin)].empty() ? toImage(toCpu(inputs[size_t(ipin)]), w, h) : nullptr;
+            if (src && (src->w != w || src->h != h)) src = toImage(resampleValue(Value(src), w, h), w, h);
+            auto res = std::make_shared<Image>(**img);
+            parallelFor(h, [&](int y) {
+                for (int x = 0; x < w; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    const float f = at(i);
+                    float* d = res->pixel(i);
+                    for (int k = 0; k < 4; ++k) {
+                        const float s = src ? src->pixel(i)[k] : 0.0f;
+                        d[k] = s + (d[k] - s) * f;
+                    }
+                }
+            });
+            o = Value(ImagePtr(res));
+        } else if (const auto* ch = std::get_if<ChannelPtr>(&o.v); ch && *ch && !(*ch)->constant) {
+            auto res = std::make_shared<Channel>(**ch);
+            for (size_t i = 0; i < res->data.size(); ++i) res->data[i] *= at(i);
+            o = Value(ChannelPtr(res));
+        }
+    }
+}
+
+}  // namespace
+
 std::string Evaluator::baseKey(const Node& n, const EvalContext& ctx) const {
     std::string key = n.info().type;
     key += ctx.proxy ? "|p|" : "|f|";
@@ -156,6 +202,7 @@ void Evaluator::run(const Graph& g, Node& n, EvalContext& ctx, std::vector<Value
                 for (Value& v : inputs)
                     if (v.onGpu()) v = toCpu(v);
                 n.evaluate(ctx, inputs, outs);
+                applyEffectMask(info, inputs, outs);
             }
         } catch (...) {
             ctx.statsOut = savedStats;

@@ -35,7 +35,7 @@ public:
     enum { Mode, Shape, CellSize, Angle, DotScale, Softness, Ink, Paper };
     enum { Mono, Cmyk, Rgb };
     REFRACTORY_NODE({"stylize.halftone", "Halftone", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Mode", Mono, {"Mono", "CMYK", "RGB"}),
                    ParamDesc::Enum("Shape", 0, {"Dot", "Line", "Square", "Diamond"}),
@@ -109,7 +109,7 @@ public:
     enum { Bayer2, Bayer4, Bayer8, FloydSteinberg, Atkinson, Random };
     enum { BlackWhite, TwoColors, Grayscale, RgbLevels };
     REFRACTORY_NODE({"stylize.dither", "Dither", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Method", Bayer4, {"Bayer 2x2", "Bayer 4x4", "Bayer 8x8", "Floyd-Steinberg", "Atkinson", "Random"}),
                    ParamDesc::Enum("Palette", BlackWhite, {"Black and White", "Two Colors", "Grayscale", "RGB"}),
@@ -274,7 +274,7 @@ class RisographNode : public Node {
 public:
     enum { Ink1, Ink2, ThirdInk, Ink3, Paper, Misregistration, Grain, GrainSize, DotSize, Seed };
     REFRACTORY_NODE({"stylize.risograph", "Risograph", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   // Defaults are the scene-linear values of fluorescent pink, medium blue, yellow and cream paper.
                   {ParamDesc::Color("Ink 1", 1.0f, 0.065f, 0.434f), ParamDesc::Color("Ink 2", 0.0f, 0.188f, 0.521f),
@@ -354,7 +354,7 @@ public:
     enum { Levels, LineWidth, Smoothing, Mode, LineColor, Background, Opacity };
     enum { OverImage, LinesOnly, Topo };
     REFRACTORY_NODE({"stylize.contour", "Contour Lines", "Stylize",
-                  {{"Image", PinType::Image}, {"Height", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Height", PinType::Channel}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}, {"Lines", PinType::Channel}},
                   {ParamDesc::Int("Levels", 12, 2, 100), ParamDesc::Float("Line Width", 1.5f, 0.5f, 20.0f),
                    ParamDesc::Float("Smoothing", 2.0f, 0.0f, 50.0f),
@@ -433,7 +433,7 @@ public:
     enum { Standard, Detailed, Blocks, Binary, CustomChars };
     enum { Mono, ColoredText, ColoredCells };
     REFRACTORY_NODE({"stylize.ascii", "ASCII", "Stylize",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Cell Size", 12.0f, 4.0f, 100.0f),
                    ParamDesc::Enum("Characters", Standard, {"Standard", "Detailed", "Blocks", "Binary", "Custom"}),

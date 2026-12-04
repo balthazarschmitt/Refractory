@@ -21,7 +21,7 @@ public:
     enum { Type, CenterX, CenterY, Radius, Amount, Wavelength, Phase };
     enum { Twirl, Pinch, Ripple, Wave };
     REFRACTORY_NODE({"distort.warp", "Warp", "Distort",
-                  {{"Image", PinType::Image}, {"Amount", PinType::Channel, Amount}},
+                  {{"Image", PinType::Image}, {"Amount", PinType::Channel, Amount}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Type", Twirl, {"Twirl", "Pinch", "Ripple", "Wave"}), centerX(), centerY(),
                    ParamDesc::Float("Radius", 0.35f, 0.01f, 2.0f), ParamDesc::Float("Amount", 0.5f, -1.0f, 1.0f),
@@ -75,7 +75,7 @@ class CurveStretchNode : public Node {
 public:
     enum { Axis, Curves };
     REFRACTORY_NODE({"distort.curve_stretch", "Curve Stretch", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Axis", 0, {"Horizontal", "Vertical", "Both"}),
                    ParamDesc::CurveKeys("Curves", {"x:Horizontal", "y:Vertical"},
@@ -106,7 +106,7 @@ public:
     enum { Type, Size, Angle, Refraction, Dispersion, Frost, Highlight, CenterX, CenterY, Radius };
     enum { Reeded, Blocks, Waves, Sphere };
     REFRACTORY_NODE({"distort.glass", "Glass", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Type", Reeded, {"Reeded", "Blocks", "Waves", "Sphere"}),
                    ParamDesc::Float("Size", 40.0f, 2.0f, 1000.0f), ParamDesc::FloatFree("Angle", 0.0f, -180.0f, 180.0f),
@@ -189,17 +189,18 @@ public:
 // ---------------------------------------------------------------- Slit-Scan
 
 // One column (or row) of pixels stretched across the image, as a slit-scan camera smears what
-// passes its slit. Wobble moves the slit along its length for wavy streaks.
+// passes its slit. Wobble moves the slit along its length for wavy streaks; Length stops the
+// streaks short of the edge (appended 2026-12-04: 1, its default, is the old to-the-edge look).
 class SlitScanNode : public Node {
 public:
-    enum { Direction, Position, Side, Wobble, WobbleScale, Fade, Seed };
+    enum { Direction, Position, Side, Wobble, WobbleScale, Fade, Seed, Length };
     REFRACTORY_NODE({"distort.slit_scan", "Slit-Scan", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Direction", 0, {"Horizontal", "Vertical"}), ParamDesc::Float("Position", 0.5f, 0.0f, 1.0f),
                    ParamDesc::Enum("Side", 0, {"After", "Before", "Both"}), ParamDesc::Float("Wobble", 0.0f, 0.0f, 500.0f),
                    ParamDesc::Float("Wobble Scale", 4.0f, 0.1f, 50.0f), ParamDesc::Float("Fade", 0.0f, 0.0f, 1.0f),
-                   ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f)}})
+                   ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f), ParamDesc::Float("Length", 1.0f, 0.0f, 1.0f)}})
     void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         ImagePtr src = toImage(in[0], 0, 0);
         if (!src) return;
@@ -207,6 +208,7 @@ public:
         const int w = src->w, h = src->h;
         const int len = vert ? h : w, across = vert ? w : h;
         const float slit = paramF(Position) * len;
+        const float length = paramF(Length) * len;  // how far the streaks reach from the slit
         const int side = paramI(Side);
         const float wob = px(ctx, paramF(Wobble)), scale = paramF(WobbleScale), fade = paramF(Fade);
         const uint32_t seed = seedParam(*this, Seed);
@@ -218,7 +220,8 @@ public:
             const float along = (vert ? y : x) + 0.5f;
             const int line = vert ? x : y;
             const bool after = along >= slit;
-            if ((side == 0 && !after) || (side == 1 && after)) {
+            const float dist = std::fabs(along - slit);
+            if ((side == 0 && !after) || (side == 1 && after) || dist > length) {
                 for (int k = 0; k < 4; ++k) d[k] = s[k];
                 return;
             }
@@ -226,8 +229,8 @@ public:
             if (vert) sample(*src, x + 0.5f, p, d);
             else sample(*src, p, y + 0.5f, d);
             if (fade > 0) {
-                const float reach = after ? len - slit : slit;
-                const float t = reach > 0 ? std::fabs(along - slit) / reach : 0;
+                const float reach = std::min(after ? len - slit : slit, length);
+                const float t = reach > 0 ? std::min(dist / reach, 1.0f) : 0;
                 const float a = std::clamp(1.0f - fade * t, 0.0f, 1.0f);
                 for (int k = 0; k < 4; ++k) d[k] = s[k] + (d[k] - s[k]) * a;
             }
@@ -244,7 +247,7 @@ public:
     enum { Pattern, CellSize, Offset, Rotation, Scale, Gap, GapColor, TransparentGap, Flat, Seed };
     enum { Voronoi, Triangles, Hexagons, Squares };
     REFRACTORY_NODE({"distort.mosaic", "Mosaic", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Pattern", Voronoi, {"Voronoi", "Triangles", "Hexagons", "Squares"}),
                    ParamDesc::Float("Cell Size", 60.0f, 4.0f, 1000.0f), ParamDesc::Float("Offset", 0.25f, 0.0f, 2.0f),
@@ -350,7 +353,7 @@ public:
     enum { Columns, Rows, Amount, Mode, Seed };
     enum { Shuffle, Rotate, FlipMode, All };
     REFRACTORY_NODE({"distort.scramble", "Scramble", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Int("Columns", 8, 1, 64), ParamDesc::Int("Rows", 8, 1, 64),
                    ParamDesc::Float("Amount", 0.5f, 0.0f, 1.0f), ParamDesc::Enum("Mode", Shuffle, {"Shuffle", "Rotate", "Flip", "All"}),

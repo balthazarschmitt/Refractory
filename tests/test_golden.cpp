@@ -162,6 +162,10 @@ std::map<std::string, std::string> nodeHashes(bool linear) {
         bool hasVector = false;
         for (const PinDesc& p : inf->inputs) hasVector |= p.name == "Vector";
         if (hasVector) variants.push_back({"vector", {-1, -1}});
+        // Likewise an effect mask (PinDesc::effectMask): wired only in its own variant.
+        bool hasEffectMask = false;
+        for (const PinDesc& p : inf->inputs) hasEffectMask |= p.effectMask;
+        if (hasEffectMask) variants.push_back({"masked", {-1, -1}});
         for (int i = 0; i < int(inf->params.size()); ++i)
             if (inf->params[i].kind == ParamKind::Enum)
                 for (int o = 0; o < int(inf->params[i].options.size()); ++o)
@@ -177,6 +181,7 @@ std::map<std::string, std::string> nodeHashes(bool linear) {
             if (en.first >= 0) n->params[size_t(en.first)] = en.second;
             for (int i = 0; i < int(inf->inputs.size()); ++i) {
                 if (inf->inputs[i].name == "Vector" && vname != "vector") continue;
+                if (inf->inputs[i].effectMask && vname != "masked") continue;
                 PinType t = inf->inputs[i].type;
                 if (t == PinType::Image) g.connect(src->id, 0, n->id, i);
                 else if (t == PinType::Channel) g.connect(split->id, 1, n->id, i);

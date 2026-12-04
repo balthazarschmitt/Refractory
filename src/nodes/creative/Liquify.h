@@ -19,7 +19,7 @@ public:
     };
 
     REFRACTORY_NODE({"distort.liquify", "Liquify", "Distort",
-                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Tool", Push, {"Push", "Twirl Clockwise", "Twirl Counterclockwise", "Pinch", "Bloat"}),
                    ParamDesc::Float("Size", 0.08f, 0.005f, 0.5f), ParamDesc::Float("Strength", 0.5f, 0.01f, 1.0f),

@@ -42,7 +42,7 @@ public:
     int run(const RunOptions& opt);
 
 private:
-    enum class Pending { None, New, Open, OpenFolder, OpenPhoto, OpenVideo, Quit };
+    enum class Pending { None, New, Open, OpenLast, OpenFolder, OpenPhoto, OpenVideo, Quit };
 
     // An image panel showing a node's output. viewers_[0] is the main "Result" viewer, which
     // follows the Ctrl+click preview (or the Output node); extra viewers can pin any node.
@@ -280,6 +280,9 @@ private:
     NodePath previewPath_;   // Ctrl+click preview; empty = Output node
     int previewPin_ = 0;     // which output of the preview node (Ctrl+Shift+click cycles)
     std::string projectPath_;
+    // File > Open Last: the project last opened or saved (preferences.json "lastProject").
+    std::string lastProject_;
+    void rememberProject(const std::string& path);
     bool modified_ = false;
     bool evalDirty_ = true;
     bool gestureWas_ = false;  // a drag/slider/text gesture was active last frame

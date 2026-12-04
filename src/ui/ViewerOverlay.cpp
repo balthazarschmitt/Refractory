@@ -594,16 +594,31 @@ bool NodeOverlay::updateHandles(ImDrawList* dl, const ImVec2& a, const ImVec2& b
     int hot = drag_;
 
     if (kind == SlitHandle) {
-        // Params: 0 Direction (Horizontal stretches a column), 1 Position.
+        // Params: 0 Direction (Horizontal stretches a column), 1 Position, 2 Side, 7 Length.
+        // The slit is the solid line; thin lines mark where the streaks end, when that's inside
+        // the picture, and drag to change Length.
         const bool vert = node_->paramI(0) == 1;
         const float p = node_->paramF(1);
-        const ImVec2 p0 = vert ? at(0, p) : at(p, 0), p1 = vert ? at(1, p) : at(p, 1);
-        if (hot < 0 && hovered && std::fabs(vert ? m.y - p0.y : m.x - p0.x) < kHit) hot = 0;
-        outlinedLine(dl, p0, p1, hot == 0 ? IM_COL32(255, 200, 80, 255) : white, 2.0f);
-        if (hot == 0) ImGui::SetMouseCursor(vert ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
-        if (hovered && hot == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) drag_ = 0;
-        if (drag_ == 0 && active) setParam(1, vert ? mv : mu);
-        return hot >= 0;
+        const int side = node_->paramI(2);
+        const float len = node_->params.size() > 7 ? node_->paramF(7) : 1.0f;
+        auto line = [&](float q) { return std::make_pair(vert ? at(0, q) : at(q, 0), vert ? at(1, q) : at(q, 1)); };
+        const float mq = vert ? mv : mu;
+        // 0 slit, 1 end after it, 2 end before it.
+        const float ends[3] = {p, p + len, p - len};
+        const bool shown[3] = {true, side != 1 && ends[1] < 1.0f, side != 0 && ends[2] > 0.0f};
+        if (hot < 0 && hovered)
+            for (int i = 0; i < 3 && hot < 0; ++i)
+                if (shown[i] && std::fabs((mq - ends[i]) * (vert ? H : W)) < kHit) hot = i;
+        for (int i = 2; i >= 0; --i) {
+            if (!shown[i]) continue;
+            const auto [p0, p1] = line(ends[i]);
+            outlinedLine(dl, p0, p1, hot == i ? IM_COL32(255, 200, 80, 255) : white, i == 0 ? 2.0f : 1.0f);
+        }
+        if (hot >= 0) ImGui::SetMouseCursor(vert ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
+        if (hovered && hot >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) drag_ = hot;
+        if (drag_ == 0 && active) setParam(1, mq);
+        else if (drag_ > 0 && active && node_->params.size() > 7) setParam(7, std::fabs(mq - p));
+        return hot >= 0 || drag_ >= 0;
     }
 
     if (kind == RegionHandle) {

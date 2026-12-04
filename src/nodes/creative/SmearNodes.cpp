@@ -23,7 +23,7 @@ public:
     enum { Direction, SortBy, Low, High, InvertRange, MaxLength, Breaks, Seed };
     enum { Luminance, Hue, Saturation, Red, Green, Blue };
     REFRACTORY_NODE({"stylize.pixel_sort", "Pixel Sort", "Stylize",
-                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}, {"Effect Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Enum("Direction", 0, {"Right", "Left", "Down", "Up"}),
                    ParamDesc::Enum("Sort By", Luminance, {"Luminance", "Hue", "Saturation", "Red", "Green", "Blue"}),
@@ -115,7 +115,7 @@ public:
     enum { Angle, Length, Mode, Threshold, Fade };
     enum { Lighten, Darken, Drag };
     REFRACTORY_NODE({"stylize.smear", "Smear", "Stylize",
-                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}, {"Effect Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {angleParam(-90.0f), ParamDesc::Float("Length", 200.0f, 1.0f, 3000.0f),
                    ParamDesc::Enum("Mode", Lighten, {"Lighten", "Darken", "Smear"}),
@@ -166,7 +166,7 @@ class MaskSmearNode : public Node {
 public:
     enum { Angle, Length, Mode, Spacing, Fade, OnTop };
     REFRACTORY_NODE({"stylize.mask_smear", "Mask Smear", "Stylize",
-                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Mask", PinType::Channel}, {"Effect Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {angleParam(0.0f), ParamDesc::Float("Length", 300.0f, 1.0f, 4000.0f),
                    ParamDesc::Enum("Mode", 0, {"Stretch", "Echo"}),
@@ -224,7 +224,7 @@ class FlowSmearNode : public Node {
 public:
     enum { Length, Smoothness, Mode };
     REFRACTORY_NODE({"stylize.flow_smear", "Flow Smear", "Stylize",
-                  {{"Image", PinType::Image}, {"Flow", PinType::Channel}},
+                  {{"Image", PinType::Image}, {"Flow", PinType::Channel}, {"Mask", PinType::Channel, -1, true}},
                   {{"Image", PinType::Image}},
                   {ParamDesc::Float("Length", 40.0f, 1.0f, 300.0f), ParamDesc::Float("Smoothness", 3.0f, 0.5f, 20.0f),
                    ParamDesc::Enum("Mode", 0, {"Average", "Lighten", "Darken"})}})

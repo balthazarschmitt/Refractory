@@ -20,6 +20,10 @@ struct PinDesc {
     // For inputs: index of a param whose value is used when the pin is unconnected
     // (so a slider can be replaced by a wire, e.g. a channel driving "Amount" per pixel).
     int fallbackParam = -1;
+    // An effect mask (Channel inputs only): where it is wired, the evaluator mixes the node's
+    // Image outputs back towards its first Image input by it (0 = untouched, 1 = full effect) and
+    // multiplies its Channel outputs by it, so any node can be limited to a gradient or brush mask.
+    bool effectMask = false;
 };
 
 enum class ParamKind { Float, Int, Bool, Enum, Path, Text, Curve, Ramp, Color, SavePath };
