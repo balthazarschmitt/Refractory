@@ -419,6 +419,18 @@ void Graph::fromJson(const nlohmann::json& j, const fs::path* baseDir) {
             frames_.push_back(f);
         }
     }
+    // Nodes placed at an unknown mouse position (ImGui's -FLT_MAX) before that was guarded were
+    // saved far off the canvas; put them back beside the others.
+    {
+        auto bad = [](float v) { return !std::isfinite(v) || std::fabs(v) > 1e6f; };
+        float right = -1e9f, top = 1e9f;
+        for (const auto& [id, n] : nodes_)
+            if (!bad(n->x) && !bad(n->y)) right = std::max(right, n->x), top = std::min(top, n->y);
+        if (right < -1e8f) right = -250.0f, top = 0.0f;
+        for (const auto& [id, n] : nodes_)
+            if (bad(n->x) || bad(n->y)) n->x = right += 250.0f, n->y = top;
+        std::erase_if(frames_, [&](const Frame& f) { return bad(f.x) || bad(f.y) || bad(f.w) || bad(f.h); });
+    }
     // Absent in projects from before scene-linear support: those keep the legacy working space.
     if (auto cm = j.find("colorManagement"); cm != j.end()) colorManagement = ColorManagement::fromJson(*cm);
     if (auto v = j.find("video"); v != j.end()) video = VideoSettings::fromJson(*v);

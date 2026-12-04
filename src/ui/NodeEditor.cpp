@@ -336,6 +336,7 @@ nlohmann::json NodeEditor::viewState() const { return {pan_.x, pan_.y, zoom_}; }
 void NodeEditor::setViewState(const nlohmann::json& j) {
     if (!j.is_array() || j.size() != 3) return;
     pan_ = ImVec2(j[0].get<float>(), j[1].get<float>());
+    if (!std::isfinite(pan_.x) || !std::isfinite(pan_.y) || std::fabs(pan_.x) > 1e7f || std::fabs(pan_.y) > 1e7f) pan_ = ImVec2(0, 0);
     zoom_ = std::clamp(j[2].get<float>(), kMinZoom, kMaxZoom);
     fitFrames_ = 0;
     checkVisible_ = 3;  // once the docked panel has settled its size
@@ -1499,7 +1500,7 @@ NodeEditor::Result NodeEditor::draw(Graph& g, int& selected, int& preview, int& 
     // goes to the editor under the mouse, so it also works before the canvas has been clicked.
     if ((ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) &&
         !io.WantTextInput && mode_ == Mode::None && ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_A)) {
-        menuPos_ = ImGui::GetMousePos();
+        menuPos_ = mouseOrCenter();
         search_[0] = 0;
         menuConnect_ = {};
         swapTargets_.clear();
@@ -1608,7 +1609,7 @@ NodeEditor::Result NodeEditor::draw(Graph& g, int& selected, int& preview, int& 
         findRequested_ = false;
         search_[0] = 0;
         searchSel_ = 0;
-        menuPos_ = ImGui::GetMousePos();
+        menuPos_ = mouseOrCenter();
         ImGui::OpenPopup("FindNode");
     }
     drawFindMenu(g, r);
@@ -1637,7 +1638,7 @@ void NodeEditor::openSwapMenu(const Graph& g) {
     for (int id : selection_)
         if (const Node* n = g.find(id); n && !n->info().hidden) swapTargets_.push_back(id);
     if (swapTargets_.empty()) return;
-    menuPos_ = ImGui::GetMousePos();
+    menuPos_ = mouseOrCenter();
     search_[0] = 0;
     menuConnect_ = {};
     ImGui::OpenPopup("AddNode");
@@ -2031,7 +2032,7 @@ bool NodeEditor::arrange(Graph& g) {
 
 bool NodeEditor::frameSelection(Graph& g) {
     if (selection_.empty()) {
-        ImVec2 gp = toGrid(ImGui::GetIO().MousePos);
+        ImVec2 gp = toGrid(mouseOrCenter());
         selectedFrame_ = g.addFrame(std::round(gp.x), std::round(gp.y), 360, 240)->id;
         return true;
     }
@@ -2194,7 +2195,7 @@ bool NodeEditor::paste(Graph& g) {
     nlohmann::json clip = nlohmann::json::parse(text, nullptr, false);
     // nodelabClipboard: nodes copied in NodeLab (before 1.7), e.g. from another window still open.
     if (clip.is_discarded() || !(clip.contains("refractoryClipboard") || clip.contains("nodelabClipboard"))) return false;
-    return insertClip(g, clip, toGrid(ImGui::GetIO().MousePos));
+    return insertClip(g, clip, toGrid(mouseOrCenter()));
 }
 
 bool NodeEditor::insertClip(Graph& g, const nlohmann::json& clip, ImVec2 at) {

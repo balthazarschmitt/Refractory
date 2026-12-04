@@ -74,6 +74,9 @@ public:
     // Places a node so its title bar sits at a screen position (uses the current view).
     void placeAtScreen(Node& n, ImVec2 screen) const;
     ImVec2 canvasCenter() const { return ImVec2(origin_.x + size_.x * 0.5f, origin_.y + size_.y * 0.4f); }
+    // Where to put something "at the mouse": ImGui reports -FLT_MAX while the pointer is outside
+    // the window (e.g. a shortcut right after leaving it), which would place it unreachably far.
+    ImVec2 mouseOrCenter() const { return ImGui::IsMousePosValid() ? ImGui::GetIO().MousePos : canvasCenter(); }
 
     // True while the user is mid-gesture (dragging, editing a value), so undo snapshots wait.
     bool showTimings = true;

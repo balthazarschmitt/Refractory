@@ -323,3 +323,19 @@ TEST_CASE("damaged keyframes and video settings load and evaluate cleanly") {
     }
     CHECK(loaded > 0);
 }
+
+TEST_CASE("load: nodes saved at an invalid position come back onto the canvas") {
+    Graph g;
+    Node* a = g.addNode("io.image_input");
+    Node* b = g.addNode("filter.denoise");
+    a->x = 100, a->y = 40;
+    b->x = b->y = -3.4028234e38f;  // ImGui's "mouse unknown" position, saved by older builds
+    nlohmann::json j = g.toJson();
+    Graph h;
+    h.fromJson(j);
+    const Node* hb = h.find(b->id);
+    REQUIRE(hb);
+    CHECK(hb->x == doctest::Approx(350.0f));
+    CHECK(hb->y == doctest::Approx(40.0f));
+    CHECK(h.find(a->id)->x == doctest::Approx(100.0f));
+}
