@@ -239,3 +239,87 @@ TEST_CASE("damaged project files load or fail cleanly") {
     fs::remove(tmp);
     MESSAGE(loaded << " of " << runs << " damaged projects still loaded");
 }
+
+#include "core/VideoSettings.h"
+#include "graph/Animate.h"
+
+// Keyframe (`anim`) and `video` blocks damaged the ways a hand-edited or truncated project can
+// be: wrong types, NaN (saved as null), huge or negative frames, empty or short curves, missing
+// fields and interpolation names that don't exist. The project must load, resolve at any frame
+// and evaluate to finite pixels, and the video settings must stay in a usable range.
+TEST_CASE("damaged keyframes and video settings load and evaluate cleanly") {
+    const nlohmann::json big = 1e30, neg = -1e30;
+    const nlohmann::json curves[] = {
+        "text", 5, nullptr, true, nlohmann::json::object(), nlohmann::json::array(),
+        nlohmann::json::array({nullptr}), nlohmann::json::array({"x", 1}),
+        nlohmann::json::array({nlohmann::json::array()}),
+        nlohmann::json::array({nlohmann::json::array({1})}),
+        nlohmann::json::array({nlohmann::json::array({nullptr, 1.0, "linear"})}),
+        nlohmann::json::array({nlohmann::json::array({1, nullptr, "linear"})}),
+        nlohmann::json::array({nlohmann::json::array({big, 1.0, "bezier"})}),
+        nlohmann::json::array({nlohmann::json::array({neg, big, "constant"})}),
+        nlohmann::json::array({nlohmann::json::array({1, big, "bezier"}), nlohmann::json::array({1, 2.0, "bezier"})}),
+        nlohmann::json::array({nlohmann::json::array({1, 0.5, "wobble"}), nlohmann::json::array({2, 0.7, 7}),
+                               nlohmann::json::array({-5, 0.2, nullptr}), nlohmann::json::array({1e6, 0.9})}),
+        nlohmann::json::array({nlohmann::json::array({3, nlohmann::json::array({1, "a", nullptr, big}), "linear"}),
+                               nlohmann::json::array({4, nlohmann::json::array(), "linear"}),
+                               nlohmann::json::array({5, "red"})}),
+        nlohmann::json::array({nlohmann::json::array({1, 0.0}), nlohmann::json::array({1, 1.0}), nlohmann::json::array({1, 0.5})}),
+    };
+    const nlohmann::json videos[] = {
+        "text", nullptr, nlohmann::json::array(), nlohmann::json::object(),
+        {{"fps", {0, 0}}}, {{"fps", {-30, 1}}}, {{"fps", {1e30, 1}}}, {{"fps", {30, 0}}}, {{"fps", "x"}}, {{"fps", {30}}},
+        {{"fps", {30, nullptr}}}, {{"frameStart", 1e30}, {"frameEnd", -1e30}, {"frame", 1e30}},
+        {{"frameStart", 500}, {"frameEnd", 2}, {"frame", -9}}, {{"frameStart", "a"}, {"frameEnd", nullptr}, {"frame", true}},
+        {{"frame", -2000000000}, {"frameEnd", 2000000000}},
+    };
+    const float frames[] = {-1e9f, -3.0f, 0.0f, 1.0f, 2.5f, 250.0f, 1e9f};
+
+    int loaded = 0;
+    for (const auto& type : NodeRegistry::instance().types()) {
+        const NodeInfo* inf = NodeRegistry::instance().find(type);
+        if (inf->hidden || inf->outputs.empty()) continue;
+        for (size_t cv = 0; cv < std::size(curves); ++cv) {
+            CAPTURE(type);
+            CAPTURE(cv);
+            nlohmann::json anim = nlohmann::json::object();
+            for (const auto& d : inf->params) anim[d.name] = curves[cv];
+            nlohmann::json gj = {
+                {"nodes", nlohmann::json::array({{{"id", 1}, {"type", "conv.image_expression"}},
+                                                 {{"id", 2}, {"type", type}, {"anim", anim}}})},
+                {"links", nlohmann::json::array({{{"id", 3}, {"from", {1, 0}}, {"to", {2, 0}}}})},
+                {"video", videos[cv % std::size(videos)]}};
+            Graph g;
+            try {
+                g.fromJson(gj);
+            } catch (const std::exception&) {
+                continue;
+            }
+            ++loaded;
+            if (g.video) {
+                const VideoSettings& v = *g.video;
+                CHECK(v.fpsNum >= 1);
+                CHECK(v.fpsDen >= 1);
+                CHECK(std::isfinite(v.fps()));
+            }
+            for (float f : frames) {
+                CAPTURE(f);
+                CHECK_NOTHROW(anim::resolve(g, f));
+                EvalContext ctx;
+                ctx.defaultW = 6;
+                ctx.defaultH = 4;
+                ctx.frame = int(std::clamp(f, -2e9f, 2e9f));
+                Evaluator ev;
+                for (int o = 0; o < int(inf->outputs.size()); ++o) {
+                    try {
+                        const Value val = ev.evaluateOutput(g, 2, o, ctx);
+                        if (!mayBeNonFinite(type)) CHECK(countNonFinite(val, 6, 4) == 0);
+                    } catch (const std::exception&) {
+                    }
+                }
+            }
+            CHECK_NOTHROW(g.toJson());
+        }
+    }
+    CHECK(loaded > 0);
+}

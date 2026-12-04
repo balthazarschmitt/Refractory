@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -9,6 +11,7 @@
 
 #include "core/Version.h"
 #include "gpu/Device.h"
+#include "graph/Animate.h"
 #include "graph/Evaluator.h"
 #include "graph/NodeRegistry.h"
 #include "io/Exif.h"
@@ -18,8 +21,10 @@
 #include "io/Library.h"
 #include "io/Paths.h"
 #include "io/ProjectFile.h"
+#include "io/VideoExport.h"
 #include "ml/Models.h"
 #include "nodes/io/IONodes.h"
+#include "nodes/io/VideoNodes.h"
 #include "nodes/matte/AutoMask.h"
 #include "nodes/utility/UtilityNodes.h"
 #include "ui/App.h"
@@ -72,8 +77,9 @@ private:
 // .avif); --depth 16 for 16-bit PNG/TIFF/JPEG XL (10-bit AVIF), 32 for full-float EXR. --quality sets
 // JPEG's quality and makes WebP, JPEG XL and AVIF lossy at it (they're lossless without it).
 // --timings prints how long loading and evaluating, the view transform and encoding took.
+// In a video project, --frame N renders that frame (the project's current frame without it).
 static int renderHeadless(const std::string& project, const std::string& outPath, int depth, int quality,
-                          const HeadlessDevice& dev, bool timings) {
+                          const HeadlessDevice& dev, bool timings, int frame) {
     using Clock = std::chrono::steady_clock;
     const auto t0 = Clock::now();
     auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -84,7 +90,12 @@ static int renderHeadless(const std::string& project, const std::string& outPath
         std::fprintf(stderr, "load failed: %s\n", err.c_str());
         return 1;
     }
+    if (g.video) {
+        if (frame != INT32_MIN) g.video->frame = frame;
+        anim::resolve(g, g.video->frame);
+    }
     int outId = g.firstOfType(OutputNode::staticInfo().type);
+    if (!outId && g.video) outId = g.firstOfType(VideoOutputNode::staticInfo().type);
     if (!outId) {
         std::fprintf(stderr, "project has no Output node\n");
         return 1;
@@ -135,13 +146,11 @@ static int renderHeadless(const std::string& project, const std::string& outPath
     return 0;
 }
 
-// Refractory.exe --benchmark project.refract [--full] [--runs N] : evaluates the Output node from an
-// empty cache N times (after one warm-up run that also loads the images) and prints per-node and
-// total median milliseconds. Proxy resolution unless --full. --device gpu runs GPU nodes there
-// (marked "gpu"), with --precision full or half (the default, like Precision: Auto). --sync waits
-// for the device around each GPU node and runs fused chains unfused, so each node's time is its
-// own (the total is then slower than a normal run).
-static int benchmarkHeadless(const std::string& project, bool full, int runs, bool sync, const HeadlessDevice& dev) {
+// Refractory.exe --render project.refract out.mp4|out.mov [--frames A-B] [--device gpu] : a video
+// project's Video Output, with the export settings on that node (the extension must match its
+// preset: .mp4 for the Web presets, .mov for ProRes). --frames overrides the project's range.
+static int renderVideoHeadless(const std::string& project, const std::string& outPath, const HeadlessDevice& dev,
+                               int frameStart, int frameEnd, bool timings) {
     Graph g;
     nlohmann::json ui;
     std::string err;
@@ -149,9 +158,63 @@ static int benchmarkHeadless(const std::string& project, bool full, int runs, bo
         std::fprintf(stderr, "load failed: %s\n", err.c_str());
         return 1;
     }
-    int outId = g.firstOfType(OutputNode::staticInfo().type);
+    if (!g.video) {
+        std::fprintf(stderr, "%s is a photo project: render it to an image file\n", project.c_str());
+        return 1;
+    }
+    const int outId = g.firstOfType(VideoOutputNode::staticInfo().type);
     if (!outId) {
-        std::fprintf(stderr, "project has no Output node\n");
+        std::fprintf(stderr, "project has no Video Output node\n");
+        return 1;
+    }
+    if (frameStart == INT32_MIN) frameStart = g.video->frameStart, frameEnd = g.video->frameEnd;
+    const video::ExportSettings s = video::ExportSettings::fromNode(*g.find(outId), frameStart, frameEnd);
+    std::string ext = u8ToPath(outPath).extension().string();
+    for (auto& c : ext) c = char(std::tolower((unsigned char)c));
+    if (ext != s.extension()) {
+        std::fprintf(stderr, "the Video Output's preset writes %s files\n", s.extension());
+        return 1;
+    }
+    ImageCache cache;
+    EvalContext ctx;
+    ctx.cache = &cache;
+    dev.apply(ctx);
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = video::exportVideo(g, outId, outPath, s, ctx, err, nullptr, [](int done, int total) {
+        std::fprintf(stderr, "\rframe %d / %d", done, total);
+        std::fflush(stderr);
+    });
+    std::fprintf(stderr, "\n");
+    if (!ok) {
+        std::fprintf(stderr, "export failed: %s\n", err.c_str());
+        return 1;
+    }
+    if (timings) {
+        const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::fprintf(stderr, "%d frames in %.1f s (%.1f fps)\n", s.frameEnd - s.frameStart + 1, sec,
+                     (s.frameEnd - s.frameStart + 1) / std::max(sec, 1e-6));
+    }
+    return 0;
+}
+
+// Refractory.exe --benchmark project.refract [--full] [--runs N] [--frames N] : evaluates the Output node from an
+// empty cache N times (after one warm-up run that also loads the images) and prints per-node and
+// total median milliseconds. Proxy resolution unless --full. --device gpu runs GPU nodes there
+// (marked "gpu"), with --precision full or half (the default, like Precision: Auto). --sync waits
+// for the device around each GPU node and runs fused chains unfused, so each node's time is its
+// own (the total is then slower than a normal run).
+static int benchmarkHeadless(const std::string& project, bool full, int runs, bool sync, const HeadlessDevice& dev,
+                             int frames) {
+    Graph g;
+    nlohmann::json ui;
+    std::string err;
+    if (!loadProject(project, g, ui, err)) {
+        std::fprintf(stderr, "load failed: %s\n", err.c_str());
+        return 1;
+    }
+    int outId = g.firstOfType(g.video ? VideoOutputNode::staticInfo().type : OutputNode::staticInfo().type);
+    if (!outId) {
+        std::fprintf(stderr, g.video ? "project has no Video Output node\n" : "project has no Output node\n");
         return 1;
     }
     ImageCache cache;
@@ -199,6 +262,32 @@ static int benchmarkHeadless(const std::string& project, bool full, int runs, bo
     }
     if (fallbacks) std::printf("%d GPU nodes ran on the CPU instead: %s\n", fallbacks, fallbackWhy.c_str());
     std::printf("%9.2f ms  total (median of %d)\n", median(totals), runs);
+
+    if (g.video) {
+        // Playback's cost is per frame: consecutive frames through one Evaluator, as playing does
+        // (the clip's decoder and the caches carry over), after one untimed frame to load the clip.
+        const int n = std::clamp(frames > 0 ? frames : 30, 1, g.video->frameCount());
+        std::vector<double> ms;
+        try {
+            Evaluator ev;
+            ev.syncTimings = sync;
+            for (int i = -1; i < n; ++i) {
+                const int f = g.video->frameStart + std::max(i, 0);
+                g.video->frame = f;
+                anim::resolve(g, float(f));
+                ctx.frame = f;
+                const auto t0 = std::chrono::steady_clock::now();
+                ev.evaluateDisplay(g, outId, ctx);
+                if (i >= 0) ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "evaluation failed: %s\n", e.what());
+            return 1;
+        }
+        const double med = median(ms), worst = *std::max_element(ms.begin(), ms.end());
+        std::printf("%d frames: median %.2f ms, worst %.2f ms per frame (%.1f fps at the median, %.1f at the worst; project rate %.3g fps)\n",
+                    n, med, worst, 1000.0 / std::max(med, 1e-6), 1000.0 / std::max(worst, 1e-6), g.video->fps());
+    }
     return 0;
 }
 
@@ -353,23 +442,37 @@ int main(int argc, char** argv) {
             if (std::string(argv[i]) == "--quality") quality = std::atoi(argv[i + 1]);
         }
         bool timings = false;
-        for (int i = 4; i < argc; ++i) timings |= std::string(argv[i]) == "--timings";
+        int frame = INT32_MIN, frameStart = INT32_MIN, frameEnd = INT32_MIN;
+        for (int i = 4; i < argc; ++i) {
+            const std::string a = argv[i];
+            timings |= a == "--timings";
+            if (a == "--frame" && i + 1 < argc) frame = std::atoi(argv[i + 1]);
+            if (a == "--frames" && i + 1 < argc) {
+                // "A-B", where A may be negative: split at the last '-' that follows a digit.
+                const std::string r = argv[i + 1];
+                const size_t dash = r.find('-', 1);
+                frameStart = std::atoi(r.c_str());
+                frameEnd = dash == std::string::npos ? frameStart : std::atoi(r.c_str() + dash + 1);
+            }
+        }
         HeadlessDevice dev(argc, argv, false);
-        return renderHeadless(argv[2], argv[3], depth, quality, dev, timings);
+        if (video::isVideoPath(argv[3])) return renderVideoHeadless(argv[2], argv[3], dev, frameStart, frameEnd, timings);
+        return renderHeadless(argv[2], argv[3], depth, quality, dev, timings, frame);
     }
 
     if (argc >= 3 && std::string(argv[1]) == "--benchmark") {
         attachParentConsole();
         bool full = false, sync = false;
-        int runs = 5;
+        int runs = 5, frames = 0;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "--full") full = true;
             else if (a == "--sync") sync = true;
+            else if (a == "--frames" && i + 1 < argc) frames = std::atoi(argv[++i]);
             else if (a == "--runs" && i + 1 < argc) runs = std::max(1, std::atoi(argv[++i]));
         }
         HeadlessDevice dev(argc, argv, true);
-        return benchmarkHeadless(argv[2], full, runs, sync, dev);
+        return benchmarkHeadless(argv[2], full, runs, sync, dev, frames);
     }
 
     // Refractory.exe --gpu-info : the GPU device Refractory would use, or why there is none.

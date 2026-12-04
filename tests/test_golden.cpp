@@ -144,8 +144,9 @@ void push(Node* n) {
 }
 
 bool skipped(const std::string& type) {
-    // Image Input needs a file (the examples cover it); AI masks show a stand-in without models.
-    return type == "io.image_input" || type == "matte.select_subject" || type == "matte.select_sky" ||
+    // Image Input and Movie Clip need a file (the examples and test_video cover them); AI masks
+    // show a stand-in without models.
+    return type == "io.image_input" || type == "io.movie_input" || type == "matte.select_subject" || type == "matte.select_sky" ||
            type == "util.file_output";
 }
 

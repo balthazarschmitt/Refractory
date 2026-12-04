@@ -20,6 +20,7 @@
 #include "ui/NodeInspectors.h"
 #include "ui/ParamWidgets.h"
 #include "ui/Icons.h"
+#include "ui/Keying.h"
 #include "ui/SliderTrack.h"
 #include "ui/Style.h"
 #include "ui/Theme.h"
@@ -55,6 +56,7 @@ bool endNumberField(Node& node, int i) {
             changed = true;
         }
         if (ImGui::MenuItem("Edit Value", "Ctrl+click")) g_typeNext = id;
+        changed |= keying::menuItems(node, i);
         ImGui::EndPopup();
     }
     return changed;
@@ -207,6 +209,18 @@ bool editParam(Node& node, int i, float width, bool compact) {
     const std::string label = "##" + d.name;
     bool changed = false;
     ImGui::PushID(i);
+    // Keyframed settings fill with their state's colour (track sliders keep their colours and
+    // get an outline instead, see below).
+    const keying::State keyState = keying::state(node, i);
+    const ImU32 keyTint = keying::tint(keyState);
+    if (keyTint) {
+        const ImVec4 c = ImGui::ColorConvertU32ToFloat4(keyTint);
+        auto shade = [&](float k) { return ImVec4(c.x * k, c.y * k, c.z * k, 1.0f); };
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, shade(0.8f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, shade(0.92f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, c);
+    }
+    ImGui::BeginGroup();
     auto labelled = [&] { ImGui::SetNextItemWidth(compact ? width : leftLabel(d.name, width)); };
     switch (d.kind) {
         case ParamKind::Float:
@@ -241,7 +255,7 @@ bool editParam(Node& node, int i, float width, bool compact) {
             std::string path = node.paramS(i);
             std::string name = path.empty() ? "(none)" : pathToU8(u8ToPath(path).filename());
             if (ImGui::Button("Browse...")) {
-                if (auto p = openFileDialog("Choose image", kImageFileFilter)) {
+                if (auto p = openFileDialog(pathDialogTitle(node), pathFilter(node))) {
                     chooseImageFile(node, i, *p);
                     changed = true;
                 }
@@ -278,6 +292,8 @@ bool editParam(Node& node, int i, float width, bool compact) {
             node.paramC(i, c);
             if (!d.gammaColor) colordisplay::toDisplay(c);
             ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
+            // ImGui's own right-click menu would take the place of the keyframe menu.
+            if (keying::keyable(node, i)) flags |= ImGuiColorEditFlags_NoOptions;
             if (d.max > 1.0f) flags |= ImGuiColorEditFlags_HDR;
             if (ImGui::ColorEdit3(label.c_str(), c, flags)) {
                 if (!d.gammaColor) colordisplay::fromDisplay(c);
@@ -316,6 +332,25 @@ bool editParam(Node& node, int i, float width, bool compact) {
             ImGui::TextUnformatted(d.name.c_str());
             changed = rampEditor("##ramp", node.params[i]);
             break;
+    }
+    ImGui::EndGroup();
+    if (keyTint) {
+        ImGui::PopStyleColor(3);
+        if (d.track != SliderTrack::None)
+            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), keyTint,
+                                                ImGui::GetStyle().FrameRounding, 0, 2.0f * style::scale());
+    }
+    // I / Alt+I, and a menu with the key items for settings without one of their own (numbers
+    // add them to theirs).
+    const bool rowHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    changed |= keying::hoverKeys(node, i, rowHovered);
+    const bool numeric = d.kind == ParamKind::Float || d.kind == ParamKind::Int;
+    if (!numeric && keying::keyable(node, i)) {
+        if (rowHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##keyMenu");
+        if (ImGui::BeginPopup("##keyMenu")) {
+            changed |= keying::menuItems(node, i, false);
+            ImGui::EndPopup();
+        }
     }
     ImGui::PopID();
     return changed;

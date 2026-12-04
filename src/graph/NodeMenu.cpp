@@ -13,7 +13,9 @@ namespace {
 // Combine as their own menu), with the 12 split/combine nodes moved out of Color so no submenu
 // is more than about 20 rows.
 const std::vector<Menu> kLayout = {
-    {"Input / Output", {"io.image_input", "io.number", "util.image_info", "", "io.output", "util.file_output"}},
+    {"Input / Output",
+     {"io.image_input", "io.movie_input", "io.number", "io.scene_time", "util.image_info", "", "io.output", "io.video_output",
+      "util.file_output"}},
     {"Color",
      {"color.basic", "color.color_grading", "color.color_mixer", "color.tone_equalizer", "color.color_equalizer", "",  //
       "color.exposure", "color.brightness_contrast", "color.gamma", "color.levels", "color.curves",  //
@@ -38,7 +40,7 @@ const std::vector<Menu> kLayout = {
       "matte.channel_key", "matte.luminance_key", "conv.color_key", "matte.difference_key",
       "matte.distance_key", "matte.chroma_key", "matte.color_spill"}},
     {"Transform",
-     {"xform.transform", "xform.pan_zoom", "xform.flip", "xform.crop", "xform.border", "xform.watermark", "",              //
+     {"xform.transform", "xform.pan_zoom", "xform.flip", "xform.rotate90", "xform.crop", "xform.border", "xform.watermark", "",              //
       "xform.lens_distortion", "xform.lens_correction", "xform.lens_profile", "xform.perspective", "",  //
       "xform.displace", "xform.map_uv", "xform.corner_pin"}},
     {"Texture", {"tex.noise", "tex.voronoi", "tex.gradient", "tex.wave", "tex.checker", "tex.white_noise"}},
@@ -47,7 +49,7 @@ const std::vector<Menu> kLayout = {
       "conv.color_ramp", "conv.wavelength", "conv.blackbody", "",                                              //
       "conv.set_alpha", "",                                                                                    //
       "conv.expression", "conv.image_expression"}},
-    {"Utility", {"util.reroute", "util.switch", "util.split"}},
+    {"Utility", {"util.reroute", "util.switch", "util.split", "", "util.time_curve"}},
 };
 
 struct Built {
@@ -93,6 +95,39 @@ const Built& built() {
 }  // namespace
 
 const std::vector<Menu>& menus() { return built().menus; }
+
+bool isPhotoOnly(const std::string& type) {
+    static const char* const kPhotoOnly[] = {"matte.select_subject", "matte.select_sky",    "matte.select_people",
+                                             "matte.select_landscape", "matte.select_objects", "filter.spot_removal",
+                                             "filter.remove",          "math.hdr_merge",       "math.panorama_merge"};
+    for (const char* t : kPhotoOnly)
+        if (type == t) return true;
+    return false;
+}
+
+const std::vector<Menu>& menus(bool video) {
+    static const auto filtered = [](bool v) {
+        std::vector<Menu> out;
+        const auto& reg = NodeRegistry::instance();
+        for (const Menu& m : built().menus) {
+            Menu f{m.name, {}};
+            for (const auto& t : m.items) {
+                if (t.empty()) {
+                    if (!f.items.empty() && !f.items.back().empty()) f.items.push_back(t);
+                    continue;
+                }
+                const NodeInfo* inf = reg.find(t);
+                if ((v && isPhotoOnly(t)) || (!v && inf && inf->videoOnly)) continue;
+                f.items.push_back(t);
+            }
+            if (!f.items.empty() && f.items.back().empty()) f.items.pop_back();
+            if (!f.items.empty()) out.push_back(std::move(f));
+        }
+        return out;
+    };
+    static const std::vector<Menu> photo = filtered(false), vid = filtered(true);
+    return video ? vid : photo;
+}
 
 const std::string& menuOf(const std::string& type) {
     static const std::string none;

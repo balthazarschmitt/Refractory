@@ -24,6 +24,7 @@ void registerAllNodes() {
     done = true;
     auto& r = NodeRegistry::instance();
     registerIONodes(r);
+    registerVideoNodes(r);
     registerColorNodes(r);
     registerDevelopNodes(r);
     registerMathNodes(r);

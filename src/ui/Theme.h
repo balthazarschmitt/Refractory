@@ -25,6 +25,7 @@ enum Col {
     CatInputOutput, CatColor, CatMix, CatConverter, CatFilter, CatTransform, CatMatte, CatTexture,
     CatUtility, CatGroup, CatOther,
     ImageBackground,
+    KeyAnimated, KeyOnFrame, KeyChanged,  // keyframed settings (Blender's green, yellow, orange)
     kCols
 };
 

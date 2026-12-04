@@ -59,6 +59,13 @@ FetchContent_Declare(tinyexpr
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR _none)
 
+# Playback sound (src/ui/AudioPlayer.cpp): one header, loads the system's audio API at run time.
+FetchContent_Declare(miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG 0.11.26
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR _none)
+
 # LibRaw decodes camera RAW files. It ships no CMake build, so the library target is defined below
 # from its Makefile.dist object list. Used under its CDDL 1.0 licence option (see README).
 FetchContent_Declare(libraw
@@ -88,7 +95,7 @@ FetchContent_Declare(zlib
     GIT_TAG 2.3.3
     GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(glfw json imgui stb tinyexpr tinyexr libraw zlib)
+FetchContent_MakeAvailable(glfw json imgui stb tinyexpr tinyexr libraw zlib miniaudio)
 
 # libwebp (BSD-3) for lossy WebP export and WebP import. Lossless export keeps Refractory's own
 # encoder (WebpEncode.cpp), which is bit-exact and tested; libwebp adds the lossy mode.
@@ -266,6 +273,8 @@ add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
 add_library(tinyexr INTERFACE)
 target_include_directories(tinyexr INTERFACE ${tinyexr_SOURCE_DIR})
+add_library(miniaudio INTERFACE)
+target_include_directories(miniaudio INTERFACE ${miniaudio_SOURCE_DIR})
 
 # ---------------------------------------------------------------- version info
 # Regenerated on every build so the commit hash is current; the file only changes when the hash does.
@@ -333,6 +342,8 @@ add_library(refractory_core STATIC
     src/core/OutputSpace.cpp
     src/core/Parallel.cpp
     src/core/Curve.cpp
+    src/core/Animation.cpp
+    src/core/VideoColor.cpp
     src/core/Ramp.cpp
     src/graph/Graph.cpp
     src/graph/History.cpp
@@ -341,6 +352,7 @@ add_library(refractory_core STATIC
     src/graph/NodeMenu.cpp
     src/graph/NodeRegistry.cpp
     src/graph/Evaluator.cpp
+    src/graph/Animate.cpp
     src/io/ImageIO.cpp
     src/io/ImageWrite.cpp
     src/io/WebpEncode.cpp
@@ -353,12 +365,17 @@ add_library(refractory_core STATIC
     src/io/RawDecode.cpp
     src/io/Exif.cpp
     src/io/ImageCache.cpp
+    src/io/Process.cpp
+    src/io/Video.cpp
+    src/io/VideoProxy.cpp
+    src/io/VideoExport.cpp
     src/io/Library.cpp
     src/io/Presets.cpp
     src/io/ProjectFile.cpp
     src/io/Export.cpp
     src/io/LensProfiles.cpp
     src/nodes/io/IONodes.cpp
+    src/nodes/io/VideoNodes.cpp
     src/nodes/color/ColorNodes.cpp
     src/nodes/color/DevelopNodes.cpp
     src/nodes/color/AutoTone.cpp
@@ -408,9 +425,12 @@ add_executable(Refractory
     src/ui/DisplayWorker.cpp
     src/ui/NodeEditor.cpp
     src/ui/Inspector.cpp
+    src/ui/Keying.cpp
+    src/ui/AudioPlayer.cpp
     src/ui/GuideWindow.cpp
     src/ui/LibraryPanel.cpp
     src/ui/Theme.cpp
+    src/ui/Timeline.cpp
     src/ui/FileDialog.cpp
     src/ui/UiScript.cpp
     src/ui/Style.cpp
@@ -421,7 +441,7 @@ add_executable(Refractory
     src/ui/ViewerOverlay.cpp
     src/ui/NodeInspectors.cpp
     src/ui/WaylandGestures.cpp)
-target_link_libraries(Refractory PRIVATE refractory_core imgui)
+target_link_libraries(Refractory PRIVATE refractory_core imgui miniaudio)
 # Trackpad pinch on Wayland (src/ui/WaylandGestures.cpp): GLFW has no gestures, so the app reads the
 # pointer-gestures protocol itself. Without wayland-scanner and wayland-protocols it builds without.
 if(UNIX AND NOT APPLE)
@@ -478,7 +498,7 @@ if(REFRACTORY_BUILD_TESTS)
 
     enable_testing()
     add_executable(refractory_tests tests/test_main.cpp tests/test_core.cpp tests/test_nodes.cpp tests/test_groups.cpp tests/test_nodes2.cpp tests/test_version.cpp tests/test_guide.cpp tests/test_layout.cpp tests/test_export.cpp tests/test_develop.cpp tests/test_ir_tools.cpp tests/test_expression_vm.cpp tests/test_parallel.cpp tests/test_colorpipe.cpp tests/test_develop_linear.cpp tests/test_raw_exif.cpp tests/test_image_write.cpp tests/test_roi.cpp tests/test_icc.cpp tests/test_gpu.cpp tests/test_denoise.cpp tests/test_masks.cpp tests/test_library.cpp tests/test_prefs.cpp tests/test_fuzz.cpp tests/test_jpeg_decode.cpp
-    tests/test_png_decode.cpp tests/test_decode_fuzz.cpp tests/test_node_menu.cpp tests/test_retouch.cpp tests/test_presets.cpp tests/test_automask.cpp tests/test_grain.cpp tests/test_golden.cpp tests/test_tiff_exr.cpp tests/test_perspective.cpp tests/test_lens_profile.cpp tests/test_compose.cpp tests/test_develop_tools.cpp tests/test_webp.cpp tests/test_codecs.cpp tests/test_history.cpp tests/test_photomerge.cpp tests/test_library_meta.cpp src/ui/Theme.cpp)
+    tests/test_png_decode.cpp tests/test_decode_fuzz.cpp tests/test_node_menu.cpp tests/test_retouch.cpp tests/test_presets.cpp tests/test_automask.cpp tests/test_grain.cpp tests/test_golden.cpp tests/test_tiff_exr.cpp tests/test_perspective.cpp tests/test_lens_profile.cpp tests/test_compose.cpp tests/test_develop_tools.cpp tests/test_webp.cpp tests/test_codecs.cpp tests/test_history.cpp tests/test_photomerge.cpp tests/test_library_meta.cpp tests/test_animation.cpp tests/test_video.cpp src/ui/Theme.cpp)
     target_include_directories(refractory_tests PRIVATE ${doctest_SOURCE_DIR})
     # Tests that load the shipped example projects find them here.
     target_compile_definitions(refractory_tests PRIVATE REFRACTORY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

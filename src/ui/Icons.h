@@ -24,6 +24,7 @@
 #define ICON_COPY           "\xee\x82\x9e"  // copy
 #define ICON_CPU            "\xee\x82\xa9"  // cpu
 #define ICON_CROP           "\xee\x82\xab"  // crop
+#define ICON_DIAMOND        "\xee\x8b\x92"  // diamond
 #define ICON_DOWNLOAD       "\xee\x82\xb2"  // download
 #define ICON_DROPLET        "\xee\x82\xb4"  // droplet
 #define ICON_ELLIPSIS       "\xee\x82\xb6"  // ellipsis
@@ -32,6 +33,7 @@
 #define ICON_EYE            "\xee\x82\xba"  // eye
 #define ICON_EYE_OFF        "\xee\x82\xbb"  // eye-off
 #define ICON_FILE_PLUS      "\xee\x83\x89"  // file-plus
+#define ICON_FILM           "\xee\x8a\x9b"  // clapperboard
 #define ICON_FILTER         "\xee\x83\x9c"  // funnel
 #define ICON_FIT            "\xee\x89\x97"  // scan
 #define ICON_FLAG           "\xee\x83\x91"  // flag
@@ -73,16 +75,21 @@
 #define ICON_PLUS           "\xee\x84\xbd"  // plus
 #define ICON_REDO           "\xee\x8a\xa0"  // redo-2
 #define ICON_REFRESH        "\xee\x85\x85"  // refresh-cw
+#define ICON_REPEAT         "\xee\x85\x86"  // repeat
 #define ICON_RESET          "\xee\x85\x88"  // rotate-ccw
 #define ICON_ROTATE         "\xee\x85\x89"  // rotate-cw
 #define ICON_SAVE           "\xee\x85\x8d"  // save
 #define ICON_SEARCH         "\xee\x85\x91"  // search
 #define ICON_SETTINGS       "\xee\x85\x94"  // settings
+#define ICON_SKIP_BACK      "\xee\x85\x9f"  // skip-back
+#define ICON_SKIP_FORWARD   "\xee\x85\xa0"  // skip-forward
 #define ICON_SLIDERS        "\xee\x8a\x9a"  // sliders-horizontal
 #define ICON_SORT           "\xee\x8d\xbd"  // arrow-up-down
 #define ICON_SPARKLES       "\xee\x90\x92"  // sparkles
 #define ICON_SPLIT          "\xee\x8e\xb6"  // square-split-horizontal
 #define ICON_STAR           "\xee\x85\xb6"  // star
+#define ICON_STEP_BACK      "\xee\x8f\xa9"  // step-back
+#define ICON_STEP_FORWARD   "\xee\x8f\xaa"  // step-forward
 #define ICON_SUN            "\xee\x85\xb8"  // sun
 #define ICON_SURVEY         "\xee\x87\x81"  // layout-dashboard
 #define ICON_TAG            "\xee\x85\xbf"  // tag
@@ -90,6 +97,8 @@
 #define ICON_UNDO           "\xee\x8a\xa1"  // undo-2
 #define ICON_UNLINK         "\xee\x86\x9c"  // unlink
 #define ICON_UNLOCK         "\xee\x84\x8c"  // lock-open
+#define ICON_VOLUME         "\xee\x86\xab"  // volume-2
+#define ICON_VOLUME_OFF     "\xee\x86\xac"  // volume-x
 #define ICON_WAND           "\xee\x8d\x97"  // wand-sparkles
 #define ICON_WORKFLOW       "\xee\x90\xa5"  // workflow
 #define ICON_X              "\xee\x86\xb2"  // x

@@ -24,9 +24,11 @@
 #include "io/ImageCache.h"
 #include "io/ImageIO.h"
 #include "io/Paths.h"
+#include "io/Video.h"
 #include "io/ProjectFile.h"
 #include "io/RawDecode.h"
 #include "nodes/io/IONodes.h"
+#include "nodes/io/VideoNodes.h"
 
 namespace fs = std::filesystem;
 
@@ -268,7 +270,7 @@ std::vector<std::string> listFolder(const std::string& dirU8) {
         std::error_code fec;
         if (!e.is_regular_file(fec)) continue;
         const std::string p = pathToU8(e.path());
-        if (isImageFile(p)) out.push_back(p);
+        if (isImageFile(p) || video::isVideoPath(p)) out.push_back(p);
     }
     std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) {
         const std::string la = lower(pathToU8(u8ToPath(a).filename())), lb = lower(pathToU8(u8ToPath(b).filename()));
@@ -397,7 +399,38 @@ void setDefaultView(int view, int look) {
     gDefaultLook = look;
 }
 
+void defaultVideoGraph(Graph& g, const std::string& clipU8, const video::Info* info) {
+    g.clear();
+    g.colorManagement = ColorManagement::sceneLinear();
+    g.colorManagement.view = gDefaultView;
+    g.colorManagement.look = gDefaultLook;
+    // The scene takes the clip's rate and length, as Blender's Set Scene Frames. Without its
+    // details (no FFmpeg yet) the defaults stand, and the clip still lists and rates.
+    VideoSettings v;
+    if (info) {
+        v.fpsNum = info->fpsNum;
+        v.fpsDen = info->fpsDen;
+        v.frameEnd = std::max(1, info->frames);
+    }
+    v.frameStart = v.frame = 1;
+    g.video = v;
+    Node* clip = g.addNode(MovieClipNode::staticInfo().type, 40, 80);
+    Node* basic = g.addNode(kBasic, 300, 80);
+    Node* out = g.addNode(VideoOutputNode::staticInfo().type, 600, 80);
+    clip->params[0] = clipU8;
+    g.connect(clip->id, 0, basic->id, 0);
+    g.connect(basic->id, 0, out->id, 0);
+}
+
 void defaultGraph(Graph& g, const std::string& photoU8) {
+    if (video::isVideoPath(photoU8)) {
+        // A clip's sidecar is a video project (the Open Video graph).
+        video::Info info;
+        std::string err;
+        const bool known = video::ffmpegAvailable() && video::probe(photoU8, info, err);
+        defaultVideoGraph(g, photoU8, known ? &info : nullptr);
+        return;
+    }
     g.clear();
     g.colorManagement = ColorManagement::sceneLinear();
     g.colorManagement.view = gDefaultView;
@@ -661,7 +694,53 @@ std::vector<std::vector<int>> groupDuplicates(const std::vector<uint64_t>& files
     return out;
 }
 
+double clipDuration(const std::string& clipU8) {
+    video::Info info;
+    std::string err;
+    if (!video::ffmpegAvailable() || !video::probe(clipU8, info, err)) return 0;
+    return info.duration;
+}
+
+namespace {
+// A frame from 10% into the clip (the first seconds are often black or a slate). It reads through
+// its own decoder, not video::Cache: a folder of clips would otherwise keep a paused ffmpeg
+// process (and a frame cache entry) per clip.
+ImagePtr clipThumbnail(const std::string& clipU8, int edge, std::string& err) {
+    if (!video::ffmpegAvailable()) {
+        err = video::ffmpegMissingMessage();
+        return nullptr;
+    }
+    video::Info info;
+    if (!video::probe(clipU8, info, err)) return nullptr;
+    int w = 0, h = 0;
+    video::fitEdge(info.w, info.h, edge, w, h);
+    if (w <= 0 || h <= 0) {
+        err = "empty clip";
+        return nullptr;
+    }
+    auto src = video::openProcessSource(clipU8, info);
+    video::FramePtr f = src->frame(info.frames / 10, w, h, err);
+    if (!f) return nullptr;
+    auto img = std::make_shared<Image>(f->w, f->h);
+    const int ch = f->channels;
+    // SDR code values are what a player shows; HDR ones are decoded and put through the Standard
+    // view so the thumbnail isn't flat.
+    const bool hdr = info.transfer == vcolor::HLG || info.transfer == vcolor::PQ;
+    for (int y = 0; y < f->h; ++y) {
+        const uint16_t* in = f->px.data() + size_t(y) * f->w * ch;
+        float* out = img->pixel(size_t(y) * f->w);
+        for (int x = 0; x < f->w; ++x, in += ch, out += 4) {
+            float c[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
+            if (hdr) vcolor::decodePixel(info.transfer, info.primaries, c);
+            out[0] = c[0], out[1] = c[1], out[2] = c[2], out[3] = 1.0f;
+        }
+    }
+    return hdr ? colormgmt::displayImage(img, ColorManagement::sceneLinear()) : ImagePtr(img);
+}
+}  // namespace
+
 ImagePtr loadThumbnail(const std::string& photoU8, int edge, std::string& err) {
+    if (video::isVideoPath(photoU8)) return clipThumbnail(photoU8, edge, err);
     ImagePtr img;
     if (raw::isRawPath(photoU8)) img = raw::loadThumbnail(photoU8, edge, err);
     if (!img) {

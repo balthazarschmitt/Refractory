@@ -11,13 +11,16 @@
 #include "graph/Graph.h"
 #include "io/Exif.h"
 #include "io/Export.h"
+#include "io/VideoExport.h"
 #include "io/ImageCache.h"
+#include "ui/AudioPlayer.h"
 #include "ui/DisplayWorker.h"
 #include "ui/ImageView.h"
 #include "ui/LibraryPanel.h"
 #include "ui/NodeEditor.h"
 #include "ui/SystemStats.h"
 #include "ui/Theme.h"
+#include "ui/Timeline.h"
 #include "ui/ViewerOverlay.h"
 
 struct GLFWwindow;
@@ -39,7 +42,7 @@ public:
     int run(const RunOptions& opt);
 
 private:
-    enum class Pending { None, New, Open, OpenFolder, OpenPhoto, Quit };
+    enum class Pending { None, New, Open, OpenFolder, OpenPhoto, OpenVideo, Quit };
 
     // An image panel showing a node's output. viewers_[0] is the main "Result" viewer, which
     // follows the Ctrl+click preview (or the Output node); extra viewers can pin any node.
@@ -74,6 +77,22 @@ private:
     bool openProject(const std::string& path);
     bool saveProject(bool saveAs);
     void importImage(const std::string& path);
+    // File > Open Video (or a dropped clip): a new video project, Movie Clip -> Basic -> Video
+    // Output, with the clip's frame rate and length, in the Video workspace.
+    void openVideo(const std::string& path);
+    bool videoProject() const { return graph_.video.has_value(); }
+    // Moves the playhead: the animated params take their values at f in the UI graph (not an
+    // edit: no undo step, the project isn't marked changed) and the frame is evaluated.
+    void setFrame(int f);
+    // Playing: advances the playhead with the clock, skipping frames that weren't ready in time.
+    void tickPlayback();
+    void setPlaying(bool on);
+    void drawTimelineWindow();
+    // Moves (by whole frames), deletes or sets the interpolation of the keys on `frames` of the
+    // nodes the Timeline shows, as one undo step.
+    void editTimelineKeys(const std::vector<float>& frames, int moveBy, bool remove, int interp);
+    // Frames with keys on the selected nodes (or every node's, with none selected).
+    std::vector<float> timelineKeys();
     // Library (File > Open Folder): photos edited in sidecar projects, saved automatically when
     // switching photos, as in Lightroom.
     void openFolder(const std::string& dirU8);
@@ -114,7 +133,7 @@ private:
     int wantedProxyEdge() const;
     // Nothing evaluating or about to be (scripts and screenshots wait for it).
     bool idle() const {
-        return !eval_->busy() && !display_.busy() && !evalDirty_ && !refineAfterGesture_ && (lastWanted_.empty() || sameDetails(lastWanted_, details_));
+        return !playing_ && !eval_->busy() && !display_.busy() && !evalDirty_ && !refineAfterGesture_ && (lastWanted_.empty() || sameDetails(lastWanted_, details_));
     }
     std::vector<Viewer*> detailViews();  // the Original's (left_) and the viewers
     static bool sameDetails(const std::vector<AsyncEvaluator::Detail>& a, const std::vector<AsyncEvaluator::Detail>& b);
@@ -122,6 +141,8 @@ private:
     static constexpr double kDraftAfterMs = 100;  // previews slower than this draft while dragging
     static constexpr size_t kKeptPhotos = 3;      // library photos whose previews stay decoded
     void openExportWindow();
+    void openVideoExportWindow();
+    void drawVideoExportWindow();
     void drawExportWindow();
     void exportPresetRow();
     void alsoExportRow();
@@ -217,6 +238,13 @@ private:
     float leftGain_ = 1.0f;
     int leftNode_ = 0;      // the Image Input it shows, if in the root graph (for its detail)
     Viewer left_;           // the Original's detail and view info (its tex is leftTex_)
+    Value leftShownGpu_;    // ...on the GPU device (a video's clip)
+    // A video project's Movie Clip output, evaluated as the last target (originalTarget_), for
+    // the Original.
+    int originalTarget_ = -1;
+    ImagePtr clipShown_;
+    Value clipShownGpu_;
+    int focusResult_ = 0;  // frames left in which Result asks to be the tab in front (a new layout)
     ColorManagement shownCm_;  // the colour management the textures were made with
     ViewState view_;  // shared by Original and Result so they stay in sync
     std::vector<std::unique_ptr<Viewer>> viewers_;
@@ -271,6 +299,15 @@ private:
 
     // Export window (File > Export): renders on a background thread so the UI never freezes.
     Exporter exporter_;
+    // File > Export in a video project: the movie export window. The encoder settings live on the
+    // Video Output node (so they save with the project); the file and frame range are here.
+    video::ExportJob videoExport_;
+    bool showVideoExport_ = false, focusVideoExport_ = false;
+    char videoExportPath_[1024] = {};
+    bool videoCustomRange_ = false;
+    int videoFrom_ = 1, videoTo_ = 1;
+    std::string videoExportDone_;  // the last job's outcome, shown until the next export
+    bool videoExportWasBusy_ = false;
     ExportSettings exportSettings_;
     bool showExport_ = false, focusExport_ = false;
     int exportTab_ = 0;  // tab shown last frame: 0 single, 1 batch (drops go to batch sources)
@@ -311,11 +348,16 @@ private:
     // Workspaces, as Blender's tabs and Lightroom's modules: Develop and Nodes each keep their own
     // docked layout (a dockspace with its own copies of the panels, so moving a panel in one
     // leaves the other alone); Library is the grid over the whole window (library_.grid).
-    enum Workspace { WsDevelop, WsNodes, kWorkspaces };
-    static constexpr const char* kWorkspaceNames[kWorkspaces] = {"Develop", "Nodes"};
+    // Video is for video projects only (the Timeline docks along its bottom).
+    enum Workspace { WsDevelop, WsNodes, WsVideo, kWorkspaces };
+    static constexpr const char* kWorkspaceNames[kWorkspaces] = {"Develop", "Nodes", "Video"};
     int workspace_ = WsNodes;
     int developPreset_ = LayoutPhoto;
-    int& workspacePreset() { return workspace_ == WsDevelop ? developPreset_ : layoutPreset_; }
+    int videoPreset_ = LayoutCompositing;  // the picture above a wide node editor
+    int& workspacePreset() {
+        return workspace_ == WsDevelop ? developPreset_ : workspace_ == WsVideo ? videoPreset_ : layoutPreset_;
+    }
+    static int defaultPreset(int ws) { return ws == WsDevelop ? LayoutPhoto : ws == WsVideo ? LayoutCompositing : LayoutDefault; }
     // Layouts of one's own (View > Layout > Save Layout As...), listed after the presets as
     // kLayouts + i: how a workspace's panels are docked (the split tree, with each split's ratio
     // and each node's tabs, by panel name) and which panels are open. Either workspace can use one.
@@ -341,7 +383,8 @@ private:
     // workspaces have it), "###Result.Develop" in Develop.
     std::string panelId(const std::string& base) const;
     // The Inspector floats over the editor only in Nodes: Develop is built around its panel.
-    bool overlayInspector() const { return inspectorOverlay_ && workspace_ == WsNodes; }
+    // The workspaces with the node editor (Nodes, Video) can float the Inspector over it.
+    bool overlayInspector() const { return inspectorOverlay_ && (workspace_ == WsNodes || workspace_ == WsVideo); }
     // The Inspector floats over the Node Editor's top-right corner while a node is selected,
     // instead of being a docked panel. Automated runs keep the panel (their scripts click in it).
     bool inspectorOverlay_ = true;
@@ -375,6 +418,22 @@ private:
 
     LibraryPanel library_;
     bool showLibrary_ = true;
+    // The Library's filmstrip: not while a video project is open (the Timeline takes its place).
+    bool filmstripShown() const { return library_.active() && showLibrary_ && !videoProject(); }
+
+    // Video projects' Timeline (Video and Develop) and playback.
+    Timeline timeline_;
+    bool showTimeline_ = true;
+    bool timelineDockChecked_[kWorkspaces] = {};  // docked under a layout made before it existed
+    bool playing_ = false, loop_ = true, mute_ = false;
+    bool autoKey_ = false;  // the Timeline's Auto Keying: changes are keyed on the current frame
+    double playClock_ = 0;   // glfwGetTime when playback (re)started at playFrom_
+    int playFrom_ = 1;
+    std::unique_ptr<audio::Player> audio_;  // the clip's sound; its clock paces playback while it plays
+    void startSound(int sceneFrame);
+    void stopSound();
+    bool scrubbing_ = false;
+    bool timelineShown() const { return videoProject() && showTimeline_ && workspace_ != WsNodes; }
     bool libraryLayoutChecked_ = false;  // an older layout without the Library was rebuilt
     int pendingPhoto_ = -1;              // for Pending::OpenPhoto
     // Photos whose decoded previews stay cached, most recent first, and the next one in the

@@ -147,6 +147,7 @@ public:
         // Blender's compositor Device and Precision (EvalContext::gpu, gpuHalf).
         bool gpu = false;
         bool gpuHalf = true;
+        int readAhead = 0;  // EvalContext::readAhead (playback)
     };
     struct Tile {
         int tag = 0;        // Detail::tag

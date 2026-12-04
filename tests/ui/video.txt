@@ -1,0 +1,21 @@
+# Video project: File > Open Video, the Video workspace and its Timeline, moving the playhead.
+# Run from the repository root: Refractory tests/ui/interact.refract --script tests/ui/video.txt
+openvideo tests/ui/clip.mp4
+settle
+expect "Timeline/Play"
+shot build/smoke/video_open.png
+frame 25
+settle
+shot build/smoke/video_frame25.png
+# Shift+Right jumps to the end, Left steps back one frame.
+move 800 300
+key right
+settle
+clickat "Timeline/track" 0.25 0.7
+settle
+shot build/smoke/video_scrub.png
+play
+wait 30
+pause
+settle
+quit

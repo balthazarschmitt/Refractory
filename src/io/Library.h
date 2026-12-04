@@ -13,6 +13,9 @@
 #include "core/Image.h"
 
 class Graph;
+namespace video {
+struct Info;
+}
 
 namespace library {
 
@@ -93,6 +96,11 @@ bool writeMeta(const std::string& photoU8, const Meta& m, std::string& err, int 
 // get the colour noise reduction Lightroom applies by default (Color 25) and the AgX view, which
 // keeps the highlights a RAW holds above 1; other photos start with Denoise off.
 void defaultGraph(Graph& g, const std::string& photoU8);
+// The graph a clip starts with (File > Open Video): Movie Clip -> Basic -> Video Output, the scene
+// at the clip's rate and length when `info` is given. defaultGraph makes this for clips.
+void defaultVideoGraph(Graph& g, const std::string& clipU8, const video::Info* info);
+// A clip's length in seconds; 0 when FFmpeg is missing or can't read it.
+double clipDuration(const std::string& clipU8);
 // The view transform and look defaultGraph gives photos other than RAWs (Preferences > New
 // Projects; Standard by default). A RAW gets AgX whatever this is, unless it is AgX with a look.
 void setDefaultView(int view, int look);

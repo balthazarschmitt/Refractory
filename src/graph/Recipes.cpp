@@ -8,7 +8,6 @@ namespace recipes {
 
 namespace {
 
-constexpr const char* kOutput = "io.output";
 constexpr const char* kBasic = "color.basic";
 constexpr int kBasicFactorPin = 1;
 constexpr const char* kMix = "math.mix";
@@ -76,7 +75,7 @@ void freeSpot(const Graph& g, int self, float x, float& y) {
 }  // namespace
 
 AddedMask addMask(Graph& g, MaskKind kind) {
-    const int outId = g.firstOfType(kOutput);
+    const int outId = g.resultNode();
     const Link* feed = outId ? g.inputLink(outId, 0) : nullptr;
     if (!feed) return {};
     const int srcNode = feed->fromNode, srcPin = feed->fromPin;

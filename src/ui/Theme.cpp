@@ -16,6 +16,7 @@ constexpr const char* kColNames[kCols] = {
     "Input / Output", "Color", "Mix", "Converter", "Filter", "Transform", "Matte", "Texture",
     "Utility", "Group", "Other",
     "Image Background",
+    "Animated", "Keyframe", "Changed Keyframe",
 };
 constexpr const char* kColIds[kCols] = {
     "canvas", "grid", "nodeBody", "nodeOutline", "selection", "titleText", "labelText",
@@ -25,6 +26,7 @@ constexpr const char* kColIds[kCols] = {
     "catInputOutput", "catColor", "catMix", "catConverter", "catFilter", "catTransform", "catMatte", "catTexture",
     "catUtility", "catGroup", "catOther",
     "imageBackground",
+    "keyAnimated", "keyOnFrame", "keyChanged",
 };
 
 ImVec4 rgb(int r, int g, int b) { return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f); }
@@ -80,6 +82,10 @@ Theme classic() {
     c[CatGroup] = IM_COL32(40, 120, 60, 255);
     c[CatOther] = IM_COL32(80, 80, 92, 255);
     c[ImageBackground] = IM_COL32(24, 24, 27, 255);
+    // Blender's state colours for animated properties, the same in every preset.
+    c[KeyAnimated] = IM_COL32(77, 128, 51, 255);
+    c[KeyOnFrame] = IM_COL32(179, 156, 38, 255);
+    c[KeyChanged] = IM_COL32(204, 122, 26, 255);
     return t;
 }
 

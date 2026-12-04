@@ -15,6 +15,7 @@
 #include "graph/NodeRegistry.h"
 #include "graph/Recipes.h"
 #include "nodes/group/GroupNodes.h"
+#include "nodes/io/VideoNodes.h"
 #include "nodes/matte/AutoMask.h"
 #include "io/ImageIO.h"
 #include "io/ImageWrite.h"
@@ -25,6 +26,7 @@
 #include "ui/FileDialog.h"
 #include "ui/GuideWindow.h"
 #include "ui/Icons.h"
+#include "ui/Keying.h"
 #include "ui/SliderTrack.h"
 #include "ui/Style.h"
 #include "ui/UiItems.h"
@@ -531,9 +533,10 @@ bool NodeEditor::drawParamRow(ImDrawList* dl, Node& n, int i, const ImRect& box,
             break;
         case ParamKind::Path: {
             std::string path = n.paramS(i);
-            std::string label = path.empty() ? "Choose image..." : pathToU8(u8ToPath(path).filename());
+            std::string label = path.empty() ? (n.info().type == MovieClipNode::staticInfo().type ? "Choose video..." : "Choose image...")
+                                              : pathToU8(u8ToPath(path).filename());
             if (canInteract && button()) {
-                if (auto p = openFileDialog("Choose image", kImageFileFilter)) {
+                if (auto p = openFileDialog(pathDialogTitle(n), pathFilter(n))) {
                     chooseImageFile(n, i, *p);
                     changed = true;
                 }
@@ -708,6 +711,13 @@ bool NodeEditor::drawParamRow(ImDrawList* dl, Node& n, int i, const ImRect& box,
         }
         case ParamKind::Int: break;
     }
+    // Keyframed settings get their state's colour as an outline, and I / Alt+I key them as in
+    // the Inspector.
+    if (const ImU32 kt = keying::tint(keying::state(n, i)))
+        dl->AddRect(box.Min, box.Max, kt, 2 * z, 0, std::max(1.0f, 1.5f * z));
+    if (canInteract && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+        ImGui::IsMouseHoveringRect(box.Min, box.Max))
+        changed |= keying::hoverKeys(n, i, true);
     ImGui::PopID();
     return changed;
 }
@@ -1664,6 +1674,7 @@ void NodeEditor::drawAddMenu(Graph& g, Result& r) {
     if (src) wireType = menuConnect_.output ? src->info().outputs[menuConnect_.pin].type
                                             : src->info().inputs[menuConnect_.pin].type;
     auto compatible = [&](const NodeInfo& inf) {
+        if (videoProject ? nodemenu::isPhotoOnly(inf.type) : inf.videoOnly) return false;
         if (!src) return true;
         const auto& pins = menuConnect_.output ? inf.inputs : inf.outputs;
         return std::any_of(pins.begin(), pins.end(), [&](const PinDesc& p) {
@@ -1716,7 +1727,7 @@ void NodeEditor::drawAddMenu(Graph& g, Result& r) {
         ImGuiWindow* menuWin = ImGui::GetCurrentWindow();
         const ImGuiIO& io = ImGui::GetIO();
         if (ImGui::IsWindowAppearing()) wheelMenu_.clear(), wheelSel_ = -1, presetNames_ = presets::list();
-        for (const auto& m : nodemenu::menus()) {
+        for (const auto& m : nodemenu::menus(videoProject)) {
             std::vector<std::string> shown;
             for (const auto& t : m.items)
                 if (!t.empty() && compatible(*reg.find(t))) shown.push_back(t);

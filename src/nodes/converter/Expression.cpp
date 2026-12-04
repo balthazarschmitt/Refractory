@@ -10,6 +10,7 @@
 // tinyexpr exactly. Anything the compiler doesn't recognise runs tinyexpr's own function per value.
 #include "nodes/converter/Expression.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -394,6 +395,42 @@ double interpret(const std::string& src, const double vars[kVarCount]) {
 
 namespace {
 
+bool identChar(char c) { return std::isalnum((unsigned char)c) || c == '_'; }
+
+// Whether `name` appears as a whole word (a variable, not part of "timer" or "frames").
+bool usesName(const std::string& s, const std::string& name) {
+    for (size_t p = s.find(name); p != std::string::npos; p = s.find(name, p + 1))
+        if ((p == 0 || !identChar(s[p - 1])) && (p + name.size() >= s.size() || !identChar(s[p + name.size()]))) return true;
+    return false;
+}
+
+bool usesTime(const std::string& s) { return usesName(s, "frame") || usesName(s, "time"); }
+
+// The expression with `frame` and `time` (seconds from frame 1) replaced by the evaluated
+// frame's values. They are the same for every pixel, so they go in as constants rather than as
+// per-pixel variables of the bytecode (Blender's drivers read them the same way).
+std::string withTime(const std::string& s, const EvalContext& ctx) {
+    if (!usesTime(s)) return s;
+    char fr[32], tm[32];
+    std::snprintf(fr, sizeof fr, "(%d)", ctx.frame);
+    std::snprintf(tm, sizeof tm, "(%.9g)", (ctx.frame - 1) / (ctx.fps > 0 ? ctx.fps : 30.0));
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        bool done = false;
+        for (const auto& [name, value] : {std::pair<const char*, const char*>{"frame", fr}, {"time", tm}}) {
+            const size_t n = std::strlen(name);
+            if (s.compare(i, n, name) == 0 && (i == 0 || !identChar(s[i - 1])) && (i + n >= s.size() || !identChar(s[i + n]))) {
+                out += value;
+                i += n;
+                done = true;
+                break;
+            }
+        }
+        if (!done) out += s[i++];
+    }
+    return out;
+}
+
 using exprvm::kSpan;
 using exprvm::Program;
 
@@ -496,7 +533,7 @@ public:
                   {ParamDesc::Text("Expression", "(r + g + b) / 3"), ParamDesc::FloatFree("In1", 0.0f, 0.0f, 1.0f),
                    ParamDesc::FloatFree("In2", 0.0f, 0.0f, 1.0f)}})
     void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
-        const std::string src = paramS(0);
+        const std::string src = withTime(paramS(0), ctx);
         const Program prog(src);
         validate("Expression", prog, src);
         int w, h;
@@ -508,7 +545,12 @@ public:
         out[0] = Value(ChannelPtr(ch));
     }
 
-    bool gpuSupported(const EvalContext&, const std::vector<Value>&) const override { return gpuExpressions({paramS(0)}); }
+    bool timeDependent() const override { return usesTime(paramS(0)); }
+    // An expression reading the frame stays on the CPU: on the GPU each frame would compile a
+    // new shader.
+    bool gpuSupported(const EvalContext&, const std::vector<Value>&) const override {
+        return !timeDependent() && gpuExpressions({paramS(0)});
+    }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         gpu::PointOp op = expressionOp({paramS(0)}, {"Expression"},
                                        [](const std::vector<std::string>& r, const void*) { return "    out0 = " + r[0] + ";"; },
@@ -526,10 +568,11 @@ public:
                   {ParamDesc::Text("R", "r"), ParamDesc::Text("G", "g"), ParamDesc::Text("B", "b"),
                    ParamDesc::FloatFree("In1", 0.0f, 0.0f, 1.0f), ParamDesc::FloatFree("In2", 0.0f, 0.0f, 1.0f)}})
     void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
-        const Program pr(paramS(0)), pg(paramS(1)), pb(paramS(2));
-        validate("R", pr, paramS(0));
-        validate("G", pg, paramS(1));
-        validate("B", pb, paramS(2));
+        const std::string sr = withTime(paramS(0), ctx), sg = withTime(paramS(1), ctx), sb = withTime(paramS(2), ctx);
+        const Program pr(sr), pg(sg), pb(sb);
+        validate("R", pr, sr);
+        validate("G", pg, sg);
+        validate("B", pb, sb);
         int w, h;
         resolveSize(in, ctx, w, h);
         auto img = std::make_shared<Image>(w, h);
@@ -548,8 +591,9 @@ public:
         out[0] = Value(ImagePtr(img));
     }
 
+    bool timeDependent() const override { return usesTime(paramS(0)) || usesTime(paramS(1)) || usesTime(paramS(2)); }
     bool gpuSupported(const EvalContext&, const std::vector<Value>&) const override {
-        return gpuExpressions({paramS(0), paramS(1), paramS(2)});
+        return !timeDependent() && gpuExpressions({paramS(0), paramS(1), paramS(2)});
     }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         int w, h;

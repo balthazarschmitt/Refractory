@@ -25,6 +25,10 @@
 //         Home frame all, . frame selected, Alt+P remove from frame, Shift+A add menu.
 class NodeEditor {
 public:
+    // A video project (Graph::video): the Add menu offers video-only nodes and leaves out the
+    // photo-only ones (nodemenu::menus(bool)). Set by the App.
+    bool videoProject = false;
+
     struct Result {
         bool evalChanged = false;     // graph topology or params changed -> re-evaluate
         bool docChanged = false;      // anything that should mark the project modified
@@ -111,6 +115,7 @@ public:
     bool swapLinks(Graph& g);
     void beginGrab(Graph& g);
     bool hasSelection() const { return !selection_.empty() || selectedLink_ != 0; }
+    const std::set<int>& selection() const { return selection_; }
 
     nlohmann::json viewState() const;
     void setViewState(const nlohmann::json& j);

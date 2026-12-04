@@ -6,6 +6,38 @@ features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
 ## Unreleased
 
 ### Added
+- **Rotate 90** (Transform): turns the picture 90° clockwise, 180° or 90° counter-clockwise by
+  moving pixels exactly (a quarter turn swaps width and height), for stills and video, such as
+  portrait phone clips. Clips tagged with a rotation are already read upright.
+- **Video (`video` branch):** video projects with keyframes and FFmpeg decoding and export.
+  Untested on Windows.
+  - Nodes: **Movie Clip** (.mov/.mp4 through FFmpeg, frame-exact, Rec.709, HLG and PQ),
+    **Video Output** (Web / Phone H.264, Web HDR HEVC, ProRes 422 HQ, ProRes 4444; SDR, HLG or PQ;
+    the clip's sound copied or cut exactly), **Scene Time** and **Time Curve**. The Expression
+    nodes gain `frame` and `time`.
+  - Keyframes on any number, checkbox, menu or colour param (Constant, Linear, Bezier), saved in
+    the project.
+  - `--render project.refract out.mp4 [--frames A-B]`, and `--frame N` for one frame as an image.
+  - FFmpeg (ffmpeg and ffprobe) must be on PATH; it isn't bundled.
+  - File > Open Video... and a **Video** workspace with a Blender-style **Timeline** (play,
+    step, jump to keys, scrub, frame range, loop, mute) in place of the filmstrip. The Original
+    shows the clip at the playhead.
+  - Keyframing as in Blender: I / Alt+I over any setting, right-click Insert / Delete / Clear
+    Keyframes, yellow / green / orange states (theme colours), Auto Keying, and Timeline
+    diamonds to select, drag, delete and set to Constant, Linear or Bezier.
+  - Smooth playback: clips get lower-resolution playback proxies built in the background, and
+    the frames ahead are decoded while playing. The clip's sound plays too (the Timeline's mute
+    button silences it) and keeps the picture in time; without an audio device the wall clock
+    paces it.
+  - `--benchmark` on a video project also prints the median and worst ms per frame (and the
+    resulting fps) over the first frames; `--frames N` sets how many (default 30).
+  - File > Export Video... (Ctrl+E in a video project): preset, dynamic range, quality, size,
+    sound and frame range, rendered on a background thread with frame count, elapsed time, ETA
+    and Cancel (which deletes the partial file); missing FFmpeg encoders are reported in the window.
+  - The Library lists clips with a frame thumbnail and a duration badge, rated and flagged like
+    photos. A clip's edit is a video project in `clip.mov.refract`, opened in the Video workspace,
+    where the filmstrip is hidden (the Grid stays under the Library tab). Arrow-key frame steps
+    while playing now restart the sound, as scrubbing does.
 - **Trackpad navigation:** two-finger scrolling pans the Node Editor, the viewers and the
   Library's compare view, and Ctrl+scroll zooms. A mouse wheel still zooms. Auto (the default)
   tells the two apart; Preferences > Interface > Input > Scrolling can force either.
@@ -18,6 +50,7 @@ features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
 - **Linux builds** include both Wayland and X11; the README lists the packages they need.
 
 ### Fixed
+- **Library:** a clip's duration badge no longer covers the stack badge (it sits at the bottom left).
 - **Chroma Key on the GPU** matches the CPU on drivers with a less precise `acos` (Mesa).
 - **Wayland:** panels no longer float out into their own OS windows. Wayland doesn't let apps
   place windows, so menus, tooltips and dragged-out panels opened as stray tiled windows.

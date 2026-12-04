@@ -5,3 +5,4 @@ cmake-build-*/
 *.nlproj.tmp
 .toolchain/
 saves/
+projects/

@@ -233,6 +233,55 @@ colours) has an eyedropper.
 
 Right-click or Esc cancels. Middle-drag still pans while picking. The pick is one undo step.
 
+### Video Projects
+
+**File > Open Video...** (or dropping a .mov or .mp4 file on the window) starts a video project:
+a **Movie Clip** wired through **Basic** to a **Video Output**, with the scene's frame rate and
+length taken from the clip. It opens in the **Video** workspace. FFmpeg (`ffmpeg` and `ffprobe`)
+must be installed and on your PATH (Refractory doesn't bundle it). The video features are untested on Windows.
+
+- **Original** shows the clip at the playhead, ungraded; **Result** shows the graded frame.
+- The **Timeline** at the bottom replaces the filmstrip. Click or drag on its track to scrub,
+  and set the **Start** and **End** frames played and exported on its right. Keyframes of the
+  selected nodes (or of every node, with nothing selected) show as diamonds.
+- **Space** plays and pauses, **Left / Right** step a frame, **Shift+Left / Right** jump to the
+  start or end, and **Up / Down** jump to the next or previous keyframe (as in Blender). The
+  shortcuts work while the Node Editor isn't focused.
+- **Loop** plays from the start again after the last frame. **Mute** silences playback only;
+  exports keep the sound.
+- Moving the playhead isn't an edit: it adds no undo step and doesn't mark the project changed.
+- **Exporting:** **File > Export Video...** (Ctrl+E) opens the Export Video window. Pick a
+  **Preset** (Web / Phone H.264, Web HDR HEVC, ProRes 422 HQ or ProRes 4444 for editing), the
+  **Dynamic Range** (SDR, HLG or PQ; not for H.264), **Quality** (CRF, lower is better), **Long
+  Edge** (0 keeps the clip's size), **Include sound**, the **Frames** (the scene range, or a
+  custom one) and the file. These settings are the **Video Output** node's, so they're saved with
+  the project. Export renders in the background with a progress bar (frame n / N, elapsed time
+  and the time remaining) and **Cancel**, which stops the encoder and deletes the partial file.
+  A missing FFmpeg or encoder is reported in the window; when the export ends it shows the file
+  and how long it took.
+- **In the Library:** clips (.mov, .mp4, .m4v) are listed with the photos, with a frame from 10%
+  into the clip as the thumbnail and its length ("0:12") on it. Rate, flag and label them as photos.
+  A clip's edit lives in `clip.mov.refract` next to it, made the first time you open or rate it.
+  Opening one switches to the Video workspace, where the filmstrip is hidden; the **Library** tab
+  (the Grid) is still there for picking another file. Without FFmpeg clips still list (with a
+  placeholder), and opening one tells you to install it.
+
+#### Keyframes
+
+Any number, checkbox, menu or colour setting can change over time, as in Blender.
+
+- **I** over a setting (in the Inspector, the Develop panels or on a node) inserts a keyframe with
+  its value on the current frame; **Alt+I** deletes that keyframe. Right-click a setting for
+  **Insert Keyframe**, **Delete Keyframe** and **Clear Keyframes**.
+- An animated setting is **yellow** on a keyframe, **green** between keyframes, and **orange**
+  when you've changed it since. An orange change is lost when the frame changes unless you key it.
+- **Auto Keying** (the record button on the Timeline) keys every setting you change on the
+  current frame, so you can move the playhead and adjust as you go.
+- On the Timeline, click a diamond to select it (**Shift** adds more), drag to move the selected
+  keys, and press **X** or **Delete** to delete them. Right-click a diamond for its
+  interpolation: **Constant** (holds, then jumps), **Linear**, or **Bezier** (eases in and out;
+  the default). Checkboxes and menus always jump.
+
 ## Wires and Data Types
 
 Every pin has one of three types, shown by its colour.
@@ -464,14 +513,44 @@ value while nothing is connected.
 - The first Image Input in the graph sets the project's working size and is shown in the Original
   panel. You can have as many as you like, for example to blend two photos or to load a mask.
 
+**Movie Clip**
+- Video projects: the clip's picture at the current frame (.mov, .mp4 or .m4v, read through
+  FFmpeg). Outputs Image and its Alpha (for ProRes 4444 and other clips with transparency).
+- **Color Space** says how the clip's values are read. **Auto** follows the file's tags: Rec.709
+  (phones and most cameras), Rec.2100 HLG (iPhone HDR, many cameras' HDR modes) or Rec.2100 PQ
+  (HDR10). HDR clips keep their highlights above 1.0, with reference white (203 nits) at 1.0.
+  Pick a space by hand for clips tagged wrongly or not at all.
+- **Start Frame** is the scene frame the picture starts at; **Offset** starts that many frames
+  into the clip. Before the start and after the clip's end the output is transparent.
+
 **Output**
 - The final result, shown in the Result panel and written by File > Export.
 - Input: Image.
+
+**Video Output**
+- Video projects: what the timeline plays and File > Export Video writes, with the export
+  settings as its options (they're saved with the project).
+- **Preset:** **Web / Phone** (H.264 .mp4, plays everywhere), **Web HDR** (HEVC 10-bit .mp4, for
+  iPhone, YouTube and HDR TVs), **Editing** (ProRes 422 HQ .mov, for Resolve, Premiere or Final
+  Cut) and **Editing with Alpha** (ProRes 4444 .mov, keeps transparency).
+- **Dynamic Range:** SDR (Rec.709), or HDR as Rec.2100 HLG or PQ, which keep values above 1.0 as
+  highlights instead of the view transform's tone mapping. Not for H.264.
+- **Quality:** the encoder's CRF, lower is better and bigger (18 looks lossless, 23 is
+  smaller); ProRes has a fixed quality. **Long Edge** downsizes (0 keeps the clip's size).
+- **Audio** carries the clip's sound, placed as the picture is (Start Frame and Offset). It is
+  copied unchanged when the export starts at the clip's first frame, otherwise cut exactly and
+  re-encoded (AAC in .mp4, 24-bit PCM in .mov).
+- Needs FFmpeg on PATH. Headless: `Refractory --render project.refract out.mp4 [--frames A-B]`.
 
 **Number**
 - A single value you can wire into any Number or Channel input, handy for driving several nodes
   from one slider.
 - Output: Value (Number).
+
+**Scene Time**
+- Video projects: the current time, as **Seconds** from the first frame and the **Frame** number
+  (from 1), as Numbers. Wire them into Math or Map Range to make values change over time without
+  keyframes.
 
 ### Color
 
@@ -1055,6 +1134,12 @@ otherwise.
 **Flip**
 - Mirrors horizontally, vertically or both.
 
+**Rotate 90**
+- Turns the picture by 90 degrees clockwise, 180 degrees or 90 degrees counter-clockwise. Pixels
+  are only moved, never resampled, so nothing is lost.
+- A quarter turn swaps width and height: a landscape clip becomes portrait. Works on stills and
+  video alike.
+
 **Crop**
 - Keeps the region between Left/Right and Top/Bottom (0..1 fractions of the image).
 - Resize Image on: the output is only the cropped region. Off: the image keeps its size and the
@@ -1383,6 +1468,11 @@ Coordinates are relative to the image, so textures look the same in the preview 
 
 **Image Info**
 - Outputs the image's Width, Height and Aspect ratio as Numbers.
+
+**Time Curve**
+- Video projects: outputs **Fac**, going from 0 at **Start Frame** to 1 at **End Frame** along its curve (held
+  at 0 before and 1 after). Wire it into a Factor to fade an effect in, or reshape the curve for
+  an ease or a pulse.
 
 **File Output**
 - Saves whatever is connected to a file (PNG, JPEG, TIFF, OpenEXR, WebP, JPEG XL or AVIF) at full resolution when you

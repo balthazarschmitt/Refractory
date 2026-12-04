@@ -3,12 +3,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "core/ColorManagement.h"
+#include "core/VideoSettings.h"
 #include "graph/Node.h"
 
 struct Link {
@@ -62,6 +64,9 @@ public:
 
     // First node of the given type, or 0.
     int firstOfType(const std::string& type) const;
+    // What the viewers show and Add Mask edits before: the Output node, or else (video projects)
+    // the Video Output. 0 if there is neither.
+    int resultNode() const;
     void clear();
 
     const std::map<int, std::unique_ptr<Node>>& nodes() const { return nodes_; }
@@ -70,6 +75,9 @@ public:
     // Project colour management. Only the root graph's is used; group insides keep the default.
     // Stored in the graph so undo snapshots and the background evaluator carry it.
     ColorManagement colorManagement;
+    // Time settings of a video project (root graph only); empty in photo projects, which is how
+    // the app tells the two apart.
+    std::optional<VideoSettings> video;
 
     // Serialization. Path params are written relative to baseDir when given.
     nlohmann::json toJson(const std::filesystem::path* baseDir = nullptr) const;

@@ -243,6 +243,10 @@ filter.vignette p0=2 out0 9af4754bf2ae3427
 filter.vignette pushed out0 0f495ff2ce0dec1e
 io.number default out0 2fa183a08531045a
 io.number pushed out0 c7ee28f275707f5f
+io.scene_time default out0 315446a086a23133
+io.scene_time default out1 2fa183a08531045a
+io.scene_time pushed out0 315446a086a23133
+io.scene_time pushed out1 2fa183a08531045a
 math.alpha_over default out0 a4c2f3f26acc8d9f
 math.alpha_over pushed out0 a4c2f3f26acc8d9f
 math.blend default out0 c8f73162d7a71f40
@@ -470,6 +474,8 @@ util.split p1=1 out0 25a837bd0d531175
 util.split pushed out0 25a837bd0d531175
 util.switch default out0 25a837bd0d531175
 util.switch pushed out0 25a837bd0d531175
+util.time_curve default out0 315446a086a23133
+util.time_curve pushed out0 315446a086a23133
 xform.border default out0 78bd98cefebb87b5
 xform.border p2=0 out0 f93460aeb2857541
 xform.border p2=1 out0 96d5110b1a73c325
@@ -524,6 +530,11 @@ xform.perspective p0=3 out0 c4dcea9408837f89
 xform.perspective p0=4 out0 c4dcea9408837f89
 xform.perspective p0=5 out0 c4dcea9408837f89
 xform.perspective pushed out0 c4dcea9408837f89
+xform.rotate90 default out0 ea8ec3c00008a9fd
+xform.rotate90 p0=0 out0 ea8ec3c00008a9fd
+xform.rotate90 p0=1 out0 8fb3b46a320f5835
+xform.rotate90 p0=2 out0 6585d67bdf805ef5
+xform.rotate90 pushed out0 ea8ec3c00008a9fd
 xform.transform default out0 25a837bd0d531175
 xform.transform pushed out0 ba291e9b7e047491
 xform.watermark default out0 81cc0f69df53f0e6

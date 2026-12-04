@@ -17,3 +17,6 @@ class Node;
 // once, so the App can switch a fresh project's view to AgX.
 void chooseImageFile(Node& n, int param, const std::string& pathU8);
 bool takeRawChosen();
+// A Path param's Browse dialog: its title and filter (clips for a Movie Clip, else images).
+const char* pathDialogTitle(const Node& n);
+const char* pathFilter(const Node& n);

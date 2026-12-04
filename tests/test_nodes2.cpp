@@ -71,7 +71,7 @@ TEST_CASE("every node evaluates with image and channel inputs connected") {
         for (int o = 0; o < int(n->info().outputs.size()); ++o) {
             Value v;
             CHECK_NOTHROW(v = ev.evaluateOutput(g, n->id, o, ctx));
-            if (type != "io.image_input") CHECK_FALSE(v.empty());  // no file chosen -> nothing
+            if (type != "io.image_input" && type != "io.movie_input") CHECK_FALSE(v.empty());  // no file chosen -> nothing
         }
     }
 }
@@ -220,4 +220,53 @@ TEST_CASE("Fast directional and bilateral blurs stay close to High quality") {
         CHECK(meanDiff(*a, *s) > 0.002f);  // it does blur
         CHECK(meanDiff(*a, *b) < 0.25f * meanDiff(*a, *s));
     }
+}
+
+TEST_CASE("rotate 90 permutes pixels exactly and four turns are the identity") {
+    // A 3x2 picture whose red channel numbers its pixels 0..5, row by row.
+    auto make = [] {
+        auto img = std::make_shared<Image>(3, 2);
+        for (int i = 0; i < 6; ++i) {
+            float* p = img->pixel(size_t(i));
+            p[0] = float(i), p[1] = 0.5f, p[2] = 0.25f, p[3] = 1.0f;
+        }
+        return ImagePtr(img);
+    };
+    Graph g;
+    Node* n = g.addNode("xform.rotate90");
+    REQUIRE(n);
+    auto run = [&](int angle, ImagePtr src) {
+        n->params[0] = angle;
+        EvalContext ctx = smallCtx();
+        std::vector<Value> out(1);
+        n->evaluate(ctx, {Value(src)}, out);
+        return toImage(out[0], 0, 0);
+    };
+    auto layout = [](const ImagePtr& img) {
+        std::vector<int> v;
+        for (size_t i = 0; i < img->pixelCount(); ++i) v.push_back(int(img->pixel(i)[0]));
+        return v;
+    };
+    // 0 1 2      3 0
+    // 3 4 5  ->  4 1   (90 CW)
+    //            5 2
+    ImagePtr cw = run(0, make());
+    CHECK(cw->w == 2);
+    CHECK(cw->h == 3);
+    CHECK(layout(cw) == std::vector<int>{3, 0, 4, 1, 5, 2});
+    ImagePtr half = run(1, make());
+    CHECK(half->w == 3);
+    CHECK(half->h == 2);
+    CHECK(layout(half) == std::vector<int>{5, 4, 3, 2, 1, 0});
+    ImagePtr ccw = run(2, make());
+    CHECK(ccw->w == 2);
+    CHECK(layout(ccw) == std::vector<int>{2, 5, 1, 4, 0, 3});
+    CHECK(cw->pixel(0)[1] == 0.5f);
+    CHECK(cw->pixel(0)[3] == 1.0f);
+
+    ImagePtr r = make();
+    for (int i = 0; i < 4; ++i) r = run(0, r);
+    CHECK(layout(r) == layout(make()));
+    CHECK(r->w == 3);
+    CHECK(layout(run(2, run(0, make()))) == layout(make()));
 }

@@ -105,6 +105,7 @@ private:
         GLTexture preview;  // large, for Compare and Survey
         bool previewRequested = false;
         int dupGroup = 0;   // 1.. when Find Duplicates put it in a group
+        double duration = 0;  // a clip's length in seconds, once probed
     };
     struct Job {
         int index;
@@ -123,6 +124,7 @@ private:
         ImagePtr image;
         std::string store;  // a rendered edit's thumbnail, for the sidecar
         bool preview;
+        double duration = 0;  // of a clip
     };
 
     bool passes(int i) const;
@@ -151,6 +153,7 @@ private:
     Actions drawStrip(Actions a);  // the filmstrip, inside its child window
     // A photo's thumbnail fitted into b0..b1, with its flag, label, stack and edited badges.
     void drawThumb(ImDrawList* dl, int i, ImVec2 b0, ImVec2 b1) const;
+    void drawClipBadge(ImDrawList* dl, const Item& it, ImVec2 b0, ImVec2 b1) const;
     void cullKeys(const std::vector<int>& to);  // 0-5, P, X, U, 6-9 on these entries
     void contextMenu(int i, Actions& a);  // right-click on an entry
     void select(int i, bool ctrl, bool shift);

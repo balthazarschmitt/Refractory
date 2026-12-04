@@ -174,6 +174,60 @@ public:
     }
 };
 
+// Turns the picture by a right angle: an exact pixel permutation, with width and height swapped for 90.
+class Rotate90Node : public Node {
+public:
+    REFRACTORY_NODE({"xform.rotate90", "Rotate 90", "Transform",
+                  {{"Image", PinType::Image}},
+                  {{"Image", PinType::Image}},
+                  {ParamDesc::Enum("Angle", 0, {"90\xC2\xB0 CW", "180\xC2\xB0", "90\xC2\xB0 CCW"})}})
+    void roiOutputSize(int inW, int inH, int& w, int& h) const override {
+        const bool swap = paramI(0) != 1;
+        w = swap ? inH : inW;
+        h = swap ? inW : inH;
+    }
+    // Output (x, y) reads: CW (y, H-1-x), 180 (W-1-x, H-1-y), CCW (W-1-y, x). A window of the output
+    // is therefore a window of the input, turned the same way.
+    bool roiMap(const EvalContext&, int inW, int inH, const PixelRect& o, PixelRect& in) const override {
+        switch (paramI(0)) {
+        case 0: in = {o.y, inH - o.x - o.w, o.h, o.w}; break;
+        case 1: in = {inW - o.x - o.w, inH - o.y - o.h, o.w, o.h}; break;
+        default: in = {inW - o.y - o.h, o.x, o.h, o.w}; break;
+        }
+        return true;
+    }
+    void evaluate(EvalContext&, const std::vector<Value>& in, std::vector<Value>& out) override {
+        ImagePtr src = toImage(in[0], 0, 0);
+        if (!src) return;
+        const int mode = paramI(0), W = src->w, H = src->h;
+        const bool swap = mode != 1;
+        auto img = std::make_shared<Image>(swap ? H : W, swap ? W : H);
+        parallelFor(img->h, [&](int y) {
+            for (int x = 0; x < img->w; ++x) {
+                const int sx = mode == 0 ? y : mode == 1 ? W - 1 - x : W - 1 - y;
+                const int sy = mode == 0 ? H - 1 - x : mode == 1 ? H - 1 - y : x;
+                const float* p = src->pixel(size_t(sy) * W + sx);
+                std::copy(p, p + 4, img->pixel(size_t(y) * img->w + x));
+            }
+        });
+        out[0] = Value(ImagePtr(img));
+    }
+
+    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override { return gpu::sizedValue(in[0]); }
+    void evaluateGpu(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
+        const int mode = paramI(0);
+        gpu::PointOp op = gatherOp(in[0], R"(
+    ivec2 q;
+    if (P[0] == 0.0) q = ivec2(p.y, size0.y - 1 - p.x);
+    else if (P[0] == 1.0) q = size0 - 1 - p;
+    else q = ivec2(size0.x - 1 - p.y, p.x);
+    out0 = fetch0(q);
+)", {float(mode)});
+        if (mode != 1) std::swap(op.w, op.h);
+        gpu::runPoint(ctx, *this, op, in, out);
+    }
+};
+
 class CropNode : public Node {
 public:
     REFRACTORY_NODE({crop::kType, "Crop", "Transform",
@@ -1042,6 +1096,7 @@ void registerTransformNodes(NodeRegistry& r) {
     r.add<TransformNode>();
     r.add<PanZoomNode>();
     r.add<FlipNode>();
+    r.add<Rotate90Node>();
     r.add<CropNode>();
     r.add<LensDistortionNode>();
     r.add<LensCorrectionNode>();

@@ -1,0 +1,38 @@
+# File > Export Video (Ctrl+E in a video project): the window with the Video Output's settings,
+# then a few frames exported for real (needs FFmpeg with libx264).
+# Run from the repository root: Refractory tests/ui/interact.refract --script tests/ui/export_video.txt
+openvideo tests/ui/clip.mp4
+settle
+move 800 300
+ctrl on
+key e
+ctrl off
+wait 5
+expect "Export Video/Export"
+shot build/smoke/export_video.png
+click "Export Video/Custom"
+wait 3
+shot build/smoke/export_video_custom.png
+# Export frames 2 to 7 into build/smoke.
+click "Export Video/##vidFrom"
+ctrl on
+key a
+ctrl off
+text 2
+click "Export Video/##vidTo"
+ctrl on
+key a
+ctrl off
+text 7
+click "Export Video/##vidPath"
+ctrl on
+key a
+ctrl off
+text build/smoke/export_video.mp4
+click "Export Video/Export"
+wait 5
+shot build/smoke/export_video_running.png
+wait 200
+settle
+shot build/smoke/export_video_done.png
+quit

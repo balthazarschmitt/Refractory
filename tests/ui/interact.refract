@@ -1,6 +1,138 @@
-{"app":"Refractory","version":1,"graph":{"nextId":10,
- "nodes":[{"id":1,"type":"io.image_input","pos":[20,20],"params":{"File":"../../examples/scene.png"}},
-          {"id":2,"type":"io.output","pos":[480,20],"params":{}},
-          {"id":3,"type":"color.invert","pos":[200,260],"params":{"Factor":1.0}}],
- "links":[{"id":4,"from":[1,0],"to":[2,0]}]},
- "ui":{"graphView":[0,0,1]}}
+{
+  "app": "Refractory",
+  "appVersion": "1.10.0",
+  "graph": {
+    "links": [
+      {
+        "from": [
+          1,
+          0
+        ],
+        "id": 4,
+        "to": [
+          2,
+          0
+        ]
+      }
+    ],
+    "nextId": 11,
+    "nodes": [
+      {
+        "id": 1,
+        "params": {
+          "Baseline Exposure": 0.0,
+          "Color Space": 0,
+          "Compensate Camera Exposure": false,
+          "Embedded Profile": true,
+          "File": "../../examples/scene.png",
+          "Highlight Reconstruction": 2
+        },
+        "pos": [
+          20.0,
+          -17.0
+        ],
+        "type": "io.image_input"
+      },
+      {
+        "id": 2,
+        "params": {},
+        "pos": [
+          480.0,
+          20.0
+        ],
+        "type": "io.output"
+      },
+      {
+        "id": 3,
+        "params": {
+          "Factor": 1.0
+        },
+        "pos": [
+          200.0,
+          147.0
+        ],
+        "type": "color.invert"
+      },
+      {
+        "id": 10,
+        "params": {
+          "Gamma": 1.0
+        },
+        "pos": [
+          204.0,
+          287.0
+        ],
+        "type": "color.gamma"
+      }
+    ]
+  },
+  "ui": {
+    "clipping": false,
+    "export": {
+      "batchDir": "",
+      "colorSpace": 0,
+      "depth": 8,
+      "fileOutputs": true,
+      "format": 0,
+      "highQuality": true,
+      "jpegQuality": 92,
+      "longEdge": 2048,
+      "lossless": true,
+      "nameTemplate": "{name}",
+      "path": "",
+      "percent": 50,
+      "sharpenAmount": 1,
+      "sharpenFor": 0,
+      "sizeMode": 0
+    },
+    "gamutWarning": false,
+    "graphView": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "histogram": false,
+    "history": {
+      "current": "Add Gamma",
+      "graph": "cca7fd2f98e9a147",
+      "redo": [],
+      "undo": [
+        {
+          "name": "Open",
+          "patch": [
+            {
+              "op": "replace",
+              "path": "/nextId",
+              "value": 10
+            },
+            {
+              "op": "replace",
+              "path": "/nodes/0/pos/1",
+              "value": 20.0
+            },
+            {
+              "op": "replace",
+              "path": "/nodes/2/pos/1",
+              "value": 260.0
+            },
+            {
+              "op": "remove",
+              "path": "/nodes/3"
+            }
+          ]
+        }
+      ]
+    },
+    "library": null,
+    "maskOverlay": true,
+    "preview": [],
+    "snapshots": [],
+    "view": [
+      1.0,
+      70.0,
+      0.0
+    ],
+    "viewers": []
+  },
+  "version": 1
+}

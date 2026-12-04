@@ -22,6 +22,7 @@
 #include "core/OutputSpace.h"
 #include "core/Version.h"
 #include "gpu/Device.h"
+#include "graph/Animate.h"
 #include "graph/History.h"
 #include "graph/Recipes.h"
 #include "io/ImageIO.h"
@@ -29,16 +30,21 @@
 #include "io/Library.h"
 #include "io/Paths.h"
 #include "io/ProjectFile.h"
+#include "io/Video.h"
+#include "io/VideoProxy.h"
 #include "nodes/group/GroupNodes.h"
 #include "nodes/io/IONodes.h"
+#include "nodes/io/VideoNodes.h"
 #include "core/Parallel.h"
 #include "nodes/matte/AutoMask.h"
 #include "nodes/matte/MatteNodes.h"
 #include "nodes/transform/TransformNodes.h"
 #include "nodes/utility/UtilityNodes.h"
+#include "ui/AudioPlayer.h"
 #include "ui/ColorDisplay.h"
 #include "ui/Eyedropper.h"
 #include "ui/FileDialog.h"
+#include "ui/Keying.h"
 #include "ui/GuideWindow.h"
 #include "nodes/color/AutoTone.h"
 #include "nodes/filter/SpotRemoval.h"
@@ -116,7 +122,9 @@ static fs::path settingsDir() {
 
 App::App() = default;
 App::~App() {
+    if (audio_) audio_->stop();
     if (prefetch_.joinable()) prefetch_.join();  // it decodes into cache_
+    video::proxy::shutdown();  // stops a proxy being built
 }
 
 void App::loadPreferences() {
@@ -142,6 +150,8 @@ void App::loadPreferences() {
                                               e.value("open", nlohmann::json::object())});
         if (const int i = findLayout(j.value("layout", std::string())); i >= 0) layoutPreset_ = i;
         if (const int i = findLayout(j.value("developLayout", std::string())); i >= 0) developPreset_ = i;
+        if (const int i = findLayout(j.value("videoLayout", std::string())); i >= 0) videoPreset_ = i;
+        // Video needs a video project open, so a session never starts there.
         workspace_ = j.value("workspace", std::string()) == "Develop" ? WsDevelop : WsNodes;
         newView_ = j.value("newProjectView", std::string()) == "AgX" ? ColorManagement::AgX : ColorManagement::Standard;
         newLook_ = std::clamp(j.value("newProjectLook", 0), 0, 2);
@@ -217,6 +227,7 @@ void App::savePreferences() const {
                         {"autosaveMinutes", autosaveMinutes_},
                         {"layout", layoutName(layoutPreset_)},
                         {"developLayout", layoutName(developPreset_)},
+                        {"videoLayout", layoutName(videoPreset_)},
                         {"customLayouts", layouts},
                         {"workspace", kWorkspaceNames[workspace_]},
                         {"newProjectView", newView_ == ColorManagement::AgX ? "AgX" : "Standard"},
@@ -274,6 +285,9 @@ int App::run(const RunOptions& opt) {
         std::filesystem::remove(col, ec);  // each run starts with none
         library::setCollectionsFile(pathToU8(col));
     }
+    // Playback proxies are built in interactive sessions; automated runs decode the original, as
+    // tests and --render do, and write nothing into the user's folder.
+    video::proxy::enable(!automated_);
     if (!glfwInit()) {
         std::fprintf(stderr, "failed to init GLFW\n");
         return 1;
@@ -420,7 +434,7 @@ int App::run(const RunOptions& opt) {
 
     int frame = 0, settled = 0;
     while (!quit_) {
-        glfwWaitEventsTimeout(eval_->busy() || display_.busy() || evalDirty_ || automated_ ? 0.01 : 0.05);
+        glfwWaitEventsTimeout(eval_->busy() || display_.busy() || evalDirty_ || automated_ || playing_ ? 0.005 : 0.05);
 
         if (style::fontsDirty()) {
             float xscale = 1.0f, yscale = 1.0f;
@@ -435,6 +449,11 @@ int App::run(const RunOptions& opt) {
         if (script.active()) {
             uiitems::endFrame();
             shotPath = script.step(idle(), quit_);
+            for (const auto& [op, arg] : script.takeAppCommands()) {
+                if (op == "openvideo") openVideo(arg);
+                else if (op == "frame") setFrame(std::atoi(arg.c_str()));
+                else setPlaying(op == "play");
+            }
         }
         scrollinput::newFrame();
         ImGui::NewFrame();
@@ -479,7 +498,21 @@ int App::run(const RunOptions& opt) {
 
 void App::drawFrame() {
     handleDrops();
+    // The Video workspace and video-only nodes are for video projects; a photo project opened
+    // while in Video goes to Nodes.
+    editor_.videoProject = videoProject();
+    keying::setContext(videoProject(), videoProject() ? float(graph_.video->frame) : 1.0f);
+    // The video project's clips get playback proxies (queued once each).
+    if (videoProject())
+        for (const auto& [id, n] : graph_.nodes())
+            if (n->info().type == MovieClipNode::staticInfo().type) video::proxy::request(n->paramS(0));
+    if (!videoProject()) {
+        if (workspace_ == WsVideo) workspace_ = WsNodes;
+        playing_ = false;
+        stopSound();
+    }
     handleShortcuts();
+    tickPlayback();
 
     drawMainMenu();
     drawStatusBar();
@@ -506,7 +539,8 @@ void App::drawFrame() {
     if (showInspector_ && !overlayInspector()) drawInspectorWindow();
     if (showResult_) drawViewerWindow(*viewers_[0], true);
     for (size_t i = 1; i < viewers_.size(); ++i) drawViewerWindow(*viewers_[i], false);
-    if (library_.active() && showLibrary_) drawLibraryWindow();
+    if (filmstripShown()) drawLibraryWindow();
+    if (timelineShown()) drawTimelineWindow();
     if (showSnapshots_) drawSnapshotsWindow();
     if (showHistory_) drawHistoryWindow();
     if (library_.active() && library_.showMetadata && !library_.grid)
@@ -518,6 +552,7 @@ void App::drawFrame() {
     if (overlayInspector()) drawInspectorOverlay();
     drawGuideWindow();
     drawExportWindow();
+    drawVideoExportWindow();
     drawPreferencesWindow();
     drawSaveLayoutPopup();
     if (prefsDirty_ && !ImGui::IsAnyItemActive()) {
@@ -599,6 +634,14 @@ void App::drawFrame() {
             submittedTargets_.push_back(overlayPath_);
             pins.push_back(0);
         }
+        // A video project's Original shows its Movie Clip (there's no file to show as it is).
+        originalTarget_ = -1;
+        if (const int clip = graph_.firstOfType(MovieClipNode::staticInfo().type);
+            clip && videoProject() && (showOriginal_ || splitView_ || beforeFull_)) {
+            originalTarget_ = int(submittedTargets_.size());
+            submittedTargets_.push_back(NodePath{clip});
+            pins.push_back(0);
+        }
         nlohmann::json gj;
         if (ov && ov->info().type == crop::kType) {
             const std::vector<nlohmann::json> saved = ov->params;
@@ -615,15 +658,19 @@ void App::drawFrame() {
         opt.proxyEdge = proxyEdge_;
         // A slow graph shows a half-size draft while dragging (progressive refinement), and
         // details wait for the gesture to end.
-        opt.draft = gesture && previewMs_ > kDraftAfterMs;
+        // Playing is the same: the frames go by, the still one is refined when playback stops.
+        const bool moving = gesture || playing_ || scrubbing_;
+        opt.draft = moving && previewMs_ > kDraftAfterMs;
         opt.gpu = gpuDevice_ && gpu::available();
+        // Playing decodes ahead of the playhead (half a second of frames, at most 8).
+        if (playing_ && graph_.video) opt.readAhead = std::clamp(int(graph_.video->fps() / 2), 2, 8);
         opt.gpuHalf = !gpuFull_;
-        if (!gesture) {
+        if (!moving) {
             opt.details = wanted;
             details_ = wanted;
         }
         refineAfterGesture_ = gesture && (opt.draft || !wanted.empty());
-        eval_->submit(std::move(gj), submittedTargets_, pins, !gesture, std::move(opt));
+        eval_->submit(std::move(gj), submittedTargets_, pins, !gesture && !playing_, std::move(opt));
         evalDirty_ = false;
     }
     // A drag just ended: its last value is queued behind an intermediate one; skip the latter.
@@ -638,6 +685,9 @@ void App::drawFrame() {
     // drag becomes one undo step.
     if (historyDirty_ && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
         !editor_.interacting()) {
+        // Auto Keying keys what the gesture changed, on the frame it was made on.
+        if (autoKey_ && videoProject() && anim::autoKey(graph_, committed_, float(graph_.video->frame)) > 0)
+            evalDirty_ = true;
         commitHistory();
         historyDirty_ = false;
     }
@@ -685,15 +735,16 @@ void App::buildLayout() {
     ImGui::DockBuilderSetNodeSize(dockId, vp->WorkSize);
     if (workspacePreset() >= kLayouts) {
         if (workspacePreset() < layoutCount()) return buildCustomLayout(customLayouts_[workspacePreset() - kLayouts]);
-        workspacePreset() = workspace_ == WsDevelop ? LayoutPhoto : LayoutDefault;
+        workspacePreset() = defaultPreset(workspace_);
     }
     ImGuiID center = dockId;
     auto split = [](ImGuiID& node, ImGuiDir dir, float ratio) {
         return ImGui::DockBuilderSplitNode(node, dir, ratio, nullptr, &node);
     };
     // The Library's filmstrip runs along the bottom, under everything (it shows only while a
-    // folder is open; the panels above take its space otherwise).
-    const ImGuiID filmstrip = split(center, ImGuiDir_Down, 0.2f);
+    // folder is open; the panels above take its space otherwise). A video project's Timeline
+    // takes the same place.
+    const ImGuiID filmstrip = split(center, ImGuiDir_Down, workspace_ == WsVideo ? 0.17f : 0.2f);
     // With the inspector overlay there is no Inspector panel to make room for.
     const bool panel = !overlayInspector();
     ImGuiID original = 0, result = 0, editor = 0, inspector = 0;
@@ -744,12 +795,17 @@ void App::buildLayout() {
     ImGui::DockBuilderDockWindow(panelId("NodeEditor").c_str(), editor);
     if (inspector) ImGui::DockBuilderDockWindow(panelId("Inspector").c_str(), inspector);
     ImGui::DockBuilderDockWindow(panelId("Library").c_str(), filmstrip);
+    ImGui::DockBuilderDockWindow(panelId("Timeline").c_str(), filmstrip);
     for (size_t i = 1; i < viewers_.size(); ++i)
         ImGui::DockBuilderDockWindow(panelId("Viewer" + std::to_string(viewers_[i]->id)).c_str(), result);
     ImGui::DockBuilderFinish(dockId);
     // Where Original shares Result's node, Result is the tab in front.
     if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(result)) n->SelectedTabId = ImHashStr(panelId("Result").c_str());
-    showOriginal_ = showEditor_ = showInspector_ = showResult_ = showLibrary_ = true;
+    // ...even when both are new: the first one submitted takes the tab once they dock (a frame or
+    // two later), so Result asks for the focus for a few frames.
+    focusResult_ = result == original ? 3 : 0;
+    showOriginal_ = showEditor_ = showInspector_ = showResult_ = showLibrary_ = showTimeline_ = true;
+    timelineDockChecked_[workspace_] = true;
 }
 
 int App::findLayout(const std::string& name) const {
@@ -762,7 +818,8 @@ std::vector<std::pair<const char*, bool*>> App::panelFlags() {
     return {{"Original", &showOriginal_},   {"Result", &showResult_},
             {"NodeEditor", &showEditor_},   {"Inspector", &showInspector_},
             {"Library", &showLibrary_},     {"LibraryMetadata", &library_.showMetadata},
-            {"Snapshots", &showSnapshots_}, {"History", &showHistory_}};
+            {"Snapshots", &showSnapshots_}, {"History", &showHistory_},
+            {"Timeline", &showTimeline_}};
 }
 
 App::CustomLayout App::captureLayout() {
@@ -863,8 +920,8 @@ void App::deleteLayout(int i) {
     customLayouts_.erase(customLayouts_.begin() + (i - kLayouts));
     // A workspace using it goes back to its preset (its panels stay where they are); the ones
     // after it move up.
-    for (int* p : {&layoutPreset_, &developPreset_})
-        if (*p == i) *p = p == &developPreset_ ? LayoutPhoto : LayoutDefault;
+    for (int* p : {&layoutPreset_, &developPreset_, &videoPreset_})
+        if (*p == i) *p = p == &developPreset_ ? LayoutPhoto : p == &videoPreset_ ? LayoutCompositing : LayoutDefault;
         else if (*p > i) --*p;
     savePreferences();
 }
@@ -1081,7 +1138,7 @@ void App::drawInspectorOverlay() {
 // processing order (Image Input first). Empty without an Output.
 static std::vector<int> developChain(const Graph& g) {
     std::vector<int> chain;
-    int id = g.firstOfType("io.output");
+    int id = g.resultNode();
     while (id && std::find(chain.begin(), chain.end(), id) == chain.end()) {
         chain.push_back(id);
         const Node* n = g.find(id);
@@ -1242,6 +1299,10 @@ void App::drawViewerWindow(Viewer& v, bool isMain) {
     if (isMain) title = "Result" + panelId("Result");
     else title = "Viewer " + std::to_string(v.id) + panelId("Viewer" + std::to_string(v.id));
     bool* open = isMain ? &showResult_ : &v.open;
+    if (isMain && focusResult_ > 0) {
+        ImGui::SetNextWindowFocus();
+        --focusResult_;
+    }
     if (!isMain) {
         // New viewers float in the middle of the window (cascaded) until docked somewhere.
         const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1825,12 +1886,13 @@ void App::drawMainMenu() {
         if (ImGui::MenuItem("New", "Ctrl+N")) requestAction(Pending::New);
         if (ImGui::MenuItem("Open Project...", "Ctrl+O")) requestAction(Pending::Open);
         if (ImGui::MenuItem("Open Folder...", "Ctrl+Shift+O")) requestAction(Pending::OpenFolder);
+        if (ImGui::MenuItem("Open Video...")) requestAction(Pending::OpenVideo);
         if (ImGui::MenuItem("Save", "Ctrl+S")) saveProject(false);
         if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) saveProject(true);
         ImGui::Separator();
         if (ImGui::MenuItem("Import Image...", "Ctrl+I"))
             if (auto p = openFileDialog("Import image", kImageFileFilter)) importImage(*p);
-        if (ImGui::MenuItem("Export...", "Ctrl+E")) openExportWindow();
+        if (ImGui::MenuItem(videoProject() ? "Export Video..." : "Export...", "Ctrl+E")) openExportWindow();
         if (ImGui::MenuItem("Write File Outputs", nullptr, false, !exporter_.busy())) startExport({{"", ""}}, 0);
         if (library_.active()) {
             ImGui::Separator();
@@ -1881,7 +1943,8 @@ void App::drawMainMenu() {
         ImGui::MenuItem("Result", nullptr, &showResult_);
         ImGui::MenuItem("Node Editor", nullptr, &showEditor_);
         ImGui::MenuItem("Inspector", nullptr, &showInspector_);
-        ImGui::MenuItem("Library", nullptr, &showLibrary_, library_.active());
+        ImGui::MenuItem("Library", nullptr, &showLibrary_, library_.active() && !videoProject());
+        ImGui::MenuItem("Timeline", nullptr, &showTimeline_, videoProject());
         if (ImGui::MenuItem("Library Grid", "G", library_.grid && library_.view == LibraryPanel::GridView, library_.active()))
             library_.grid = !(library_.grid && library_.view == LibraryPanel::GridView), library_.view = LibraryPanel::GridView;
         if (ImGui::MenuItem("Library Compare", "C", library_.grid && library_.view == LibraryPanel::CompareView, library_.active()))
@@ -1941,7 +2004,7 @@ void App::drawMainMenu() {
         if (ImGui::MenuItem("Reset Layout")) resetLayout_ = true;
         if (ImGui::MenuItem("Inspector Overlay", nullptr, inspectorOverlay_)) {
             inspectorOverlay_ = !inspectorOverlay_;
-            resetLayout_ = workspace_ == WsNodes;  // Develop always has the panel
+            resetLayout_ = workspace_ != WsDevelop;  // Develop always has the panel
             savePreferences();
         }
         ImGui::Separator();
@@ -1996,12 +2059,16 @@ void App::drawWorkspaceTabs() {
         bool library;
         int ws;
     };
-    const Tab tabs[] = {{ICON_IMAGES, "Library", true, 0}, {ICON_SLIDERS, "Develop", false, WsDevelop}, {ICON_WORKFLOW, "Nodes", false, WsNodes}};
+    const Tab tabs[] = {{ICON_IMAGES, "Library", true, 0},
+                        {ICON_SLIDERS, "Develop", false, WsDevelop},
+                        {ICON_WORKFLOW, "Nodes", false, WsNodes},
+                        {ICON_FILM, "Video", false, WsVideo}};
+    constexpr int kTabs = int(sizeof tabs / sizeof tabs[0]);
     const bool grid = library_.active() && library_.grid;
     const ImGuiStyle& s = ImGui::GetStyle();
     const float h = ImGui::GetFrameHeight(), pad = s.FramePadding.x * 1.5f;
-    float widths[3], total = 0;
-    for (int i = 0; i < 3; ++i) {
+    float widths[kTabs], total = 0;
+    for (int i = 0; i < kTabs; ++i) {
         widths[i] = ImGui::CalcTextSize(tabs[i].icon).x + s.ItemInnerSpacing.x + ImGui::CalcTextSize(tabs[i].name).x + pad * 2;
         total += widths[i];
     }
@@ -2009,7 +2076,7 @@ void App::drawWorkspaceTabs() {
     const float x0 = std::max(ImGui::GetCursorPosX() + s.ItemSpacing.x * 2, (ImGui::GetWindowWidth() - total) * 0.5f);
     ImGui::SetCursorPosX(x0);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kTabs; ++i) {
         const Tab& t = tabs[i];
         const bool sel = t.library ? grid : !grid && workspace_ == t.ws;
         // Library without a folder asks for one, rather than being a dead tab.
@@ -2017,6 +2084,7 @@ void App::drawWorkspaceTabs() {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton(t.name, ImVec2(widths[i], h))) {
             if (t.library && !library_.active()) requestAction(Pending::OpenFolder);
+            else if (t.ws == WsVideo && !t.library && !videoProject()) requestAction(Pending::OpenVideo);
             else setWorkspace(t.ws, t.library);
         }
         const bool hovered = ImGui::IsItemHovered();
@@ -2024,6 +2092,8 @@ void App::drawWorkspaceTabs() {
             ui::Tooltip(t.name, t.library ? "G" : "Ctrl+PgUp / Ctrl+PgDn",
                         t.library   ? (library_.active() ? "The photos of the open folder" : "Open a folder of photos (File > Open Folder)")
                         : t.ws == WsDevelop ? "The photo, its settings in a column of panels, and the graph below"
+                        : t.ws == WsVideo   ? (videoProject() ? "The clip over its graph, with the Timeline below"
+                                                              : "Open a video (File > Open Video)")
                                             : "The graph between the original and the result");
         const ImVec2 q(p.x + widths[i], p.y + h);
         if (sel) dl->AddRectFilled(p, q, ImGui::GetColorU32(ImGuiCol_WindowBg), s.FrameRounding);
@@ -2041,7 +2111,7 @@ void App::setWorkspace(int ws, bool library) {
         return;
     }
     library_.grid = false;
-    if (ws == workspace_) return;
+    if (ws == workspace_ || (ws == WsVideo && !videoProject())) return;
     workspace_ = std::clamp(ws, 0, int(kWorkspaces) - 1);
     editor_.ensureVisible();
     savePreferences();
@@ -2069,7 +2139,7 @@ void App::handleShortcuts() {
             const int count = kWorkspaces + 1;  // Library is 0, then the docked workspaces
             int i = library_.active() && library_.grid ? 0 : workspace_ + 1;
             do i = (i + step + count) % count;
-            while (i == 0 && !library_.active());
+            while ((i == 0 && !library_.active()) || (i == WsVideo + 1 && !videoProject()));
             setWorkspace(i - 1, i == 0);
         }
     // G, C and N: the Library's Grid, Compare and Survey views, as in Lightroom (the Node Editor
@@ -2082,6 +2152,38 @@ void App::handleShortcuts() {
             if (ImGui::IsKeyPressed(keys[k], false)) library_.grid = true, library_.view = views[k];
     }
     if (eyedropper().active() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) eyedropper().cancel();
+    // Blender's playback keys, where the Timeline is: Space plays, Left / Right step a frame,
+    // Shift+Left / Right jump to the ends, Up / Down to the previous / next keyframe. The Node
+    // Editor keeps its own keys while it has focus.
+    if (timelineShown() && !editorFocused_ && !io.KeyCtrl && !io.KeyAlt &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        const VideoSettings& v = *graph_.video;
+        // A jump while playing carries on from the new frame, with the sound restarted there, as
+        // a Timeline scrub does (otherwise the clock would snap the playhead back).
+        auto jump = [&](int f) {
+            setFrame(f);
+            playFrom_ = graph_.video->frame;
+            playClock_ = glfwGetTime();
+            if (playing_) startSound(playFrom_);
+        };
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) setPlaying(!playing_);
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) jump(io.KeyShift ? v.frameStart : v.frame - 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) jump(io.KeyShift ? v.frameEnd : v.frame + 1);
+        if (!io.KeyShift && (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))) {
+            const bool next = ImGui::IsKeyPressed(ImGuiKey_UpArrow);  // Blender: Up is the next key
+            const std::vector<float> keys = timelineKeys();
+            int to = v.frame;
+            for (const float k : keys) {
+                const int f = int(std::lround(k));
+                if (next && f > v.frame) {
+                    to = f;
+                    break;
+                }
+                if (!next && f < v.frame) to = f;
+            }
+            if (to != v.frame) jump(to);
+        }
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
         // F1 opens the guide at the selected node's entry, like context help.
         const Node* n = currentGraph().find(selected_);
@@ -2126,6 +2228,17 @@ void App::handleDrops() {
         if (isProjectPath(p)) {
             if (!modified_) openProject(p);
             else status_ = "Save or discard changes before opening a dropped project";
+        } else if (video::isVideoPath(p)) {
+            // Into a video project's empty Movie Clip, else a new video project.
+            Node* clip = videoProject() ? graph_.find(graph_.firstOfType(MovieClipNode::staticInfo().type)) : nullptr;
+            if (clip && clip->paramS(0).empty()) {
+                clip->params[0] = p;
+                markChanged(true);
+            } else if (!modified_) {
+                openVideo(p);
+            } else {
+                status_ = "Save or discard changes before opening a dropped video";
+            }
         } else {
             importImage(p);
         }
@@ -2309,11 +2422,18 @@ void App::loadHistory(const nlohmann::json& ui) {
 }
 
 void App::restoreSnapshot(const nlohmann::json& j) {
+    const std::optional<VideoSettings> was = graph_.video;
     try {
         graph_.fromJson(j);
     } catch (const std::exception& e) {
         status_ = std::string("Undo failed: ") + e.what();
         return;
+    }
+    // Undo restores the edit, not the playhead (moving it is no step): the step's animated params
+    // take their values at the current frame.
+    if (graph_.video && was) {
+        graph_.video->frame = std::clamp(was->frame, graph_.video->frameStart, graph_.video->frameEnd);
+        anim::resolve(graph_, float(graph_.video->frame));
     }
     // Stay inside the current group if it still exists, otherwise back out to where it does.
     while (!groupPath_.empty() && !resolveGroupPath(graph_, groupPath_)) groupPath_.pop_back();
@@ -2354,8 +2474,12 @@ void App::stepHistory(int steps) {
         committedName_ = std::move(redo_.back().name);
         redo_.pop_back();
     }
-    // One restore however far it went.
-    if (moved) restoreSnapshot(committed_);
+    // One restore however far it went. In a video project the step's animated params were just
+    // set to the current frame's values: that is the state the next change is compared with.
+    if (moved) {
+        restoreSnapshot(committed_);
+        if (graph_.video) committed_ = graph_.toJson();
+    }
 }
 
 // Lightroom's History panel: every undo step by name, newest at the top. Clicking a step goes
@@ -2425,6 +2549,9 @@ void App::performAction(Pending action) {
             if (auto d = folderDialog("Open folder")) openFolder(*d);
             break;
         case Pending::OpenPhoto: loadLibraryPhoto(pendingPhoto_); break;
+        case Pending::OpenVideo:
+            if (auto p = openFileDialog("Open video", video::kVideoFileFilter)) openVideo(*p);
+            break;
         case Pending::Quit: quit_ = true; break;
         case Pending::None: break;
     }
@@ -2487,6 +2614,10 @@ void App::drawConvertModal() {
 
 void App::newProject() {
     AutoMaskNode::cancelRuns();
+    playing_ = false;
+    stopSound();
+    clipShown_.reset();
+    clipShownGpu_ = Value();
     graph_.clear();
     graph_.colorManagement = newProjectColor();
     Node* in = graph_.addNode(ImageInputNode::staticInfo().type, 40, 80);
@@ -2519,6 +2650,12 @@ bool App::openProject(const std::string& path) {
         return false;
     }
     graph_ = std::move(g);
+    playing_ = false;
+    stopSound();
+    // The saved params are the saved frame's already; resolving again only guards against a file
+    // written by hand.
+    if (graph_.video) anim::resolve(graph_, float(graph_.video->frame));
+    if (graph_.video && workspace_ != WsDevelop) workspace_ = WsVideo;
     groupPath_.clear();
     groupViews_.clear();
     eyedropper().cancel();  // its node id may mean something else now
@@ -2610,11 +2747,17 @@ void App::loadLibraryPhoto(int index) {
     if (!prefetchPhoto_.empty()) keep.push_back(prefetchPhoto_);
     cache_.retain(keep);
     const int copy = library_.copyOf(index);
+    if (video::isVideoPath(photo) && !video::ffmpegAvailable()) {
+        // Clips list without FFmpeg, but opening one needs it: say so, as File > Open Video does.
+        status_ = video::ffmpegMissingMessage();
+        return;
+    }
     if (library::hasSidecar(photo, copy)) {
         if (!openProject(library::sidecarPath(photo, copy))) return;
     } else {
         newProject();
         library::defaultGraph(graph_, photo);
+        if (graph_.video && workspace_ != WsDevelop) workspace_ = WsVideo;  // as openProject does
         editor_.onGraphReplaced(true);
         resetHistory();
         projectPath_ = library::sidecarPath(photo, copy);
@@ -2737,6 +2880,7 @@ void App::exportSelected() {
     std::string err;
     for (size_t k = 0; k < sel.size(); ++k) {
         const int i = sel[k];
+        if (video::isVideoPath(library_.photo(i))) continue;  // clips export from File > Export Video
         ExportItem it;
         it.source = library_.photo(i);
         it.output = outputs[k];
@@ -2899,7 +3043,223 @@ void App::importImage(const std::string& path) {
     markChanged(true);
 }
 
+// ---------------------------------------------------------------- video
+
+void App::openVideo(const std::string& path) {
+    if (!video::ffmpegAvailable()) {
+        status_ = video::ffmpegMissingMessage();
+        return;
+    }
+    video::Info info;
+    std::string err;
+    if (!video::probe(path, info, err)) {
+        status_ = "Open failed: " + err;
+        return;
+    }
+    newProject();
+    library::defaultVideoGraph(graph_, path, &info);
+    graph_.colorManagement = newProjectColor();
+    const VideoSettings& v = *graph_.video;
+    Node* basic = graph_.find(graph_.firstOfType("color.basic"));
+    editor_.onGraphReplaced(true);
+    editor_.select(basic->id);
+    resetHistory();
+    library_.grid = false;
+    workspace_ = WsVideo;
+    status_ = "Opened " + pathToU8(u8ToPath(path).filename()) + " (" + std::to_string(info.w) + " x " +
+              std::to_string(info.h) + ", " + std::to_string(v.frameEnd) + " frames)";
+}
+
+void App::setFrame(int f) {
+    if (!graph_.video) return;
+    VideoSettings& v = *graph_.video;
+    f = std::clamp(f, v.frameStart, v.frameEnd);
+    if (f == v.frame) return;
+    // A change still being made becomes its own step first, on the frame it was made on.
+    if (historyDirty_) {
+        commitHistory();
+        historyDirty_ = false;
+    }
+    v.frame = f;
+    anim::resolve(graph_, float(f));
+    // Moving the playhead is no edit: the next change is compared with the graph at this frame.
+    committed_ = graph_.toJson();
+    evalDirty_ = true;
+}
+
+void App::setPlaying(bool on) {
+    if (!graph_.video) on = false;
+    if (on == playing_) return;
+    playing_ = on;
+    if (!on) {
+        stopSound();
+        evalDirty_ = true;  // the frame it stopped on is refined (details, full preview)
+        return;
+    }
+    // At the end, play starts again from the start, as in Blender.
+    if (graph_.video->frame >= graph_.video->frameEnd) setFrame(graph_.video->frameStart);
+    playFrom_ = graph_.video->frame;
+    playClock_ = glfwGetTime();
+    startSound(playFrom_);
+}
+
+void App::stopSound() {
+    if (audio_) audio_->stop();
+}
+
+// Plays the first clip's sound that fits scene frame f, mapped as the export does (planAudio):
+// the picture shows clip frame f - Start Frame + Offset, so the sound starts there, or after a
+// silence while the clip hasn't begun yet. Without sound (or a device) the wall clock keeps time.
+void App::startSound(int f) {
+    stopSound();
+    if (automated_ || !graph_.video) return;
+    for (const auto& [id, n] : graph_.nodes()) {
+        if (n->info().type != MovieClipNode::staticInfo().type) continue;
+        video::Info info;
+        if (!static_cast<const MovieClipNode*>(n.get())->clipInfo(info) || !info.hasAudio) continue;
+        const int startFrame = n->paramI(2), offset = n->paramI(3);
+        double start = 0, delay = 0;
+        if (f >= startFrame) {
+            start = double(f - startFrame + offset) / info.fps();
+        } else {
+            start = double(offset) / info.fps();
+            delay = double(startFrame - f) / graph_.video->fps();
+        }
+        if (!audio_) audio_ = std::make_unique<audio::Player>();
+        audio_->setMuted(mute_);
+        audio_->start(n->paramS(0), start, delay);
+        return;
+    }
+}
+
+void App::tickPlayback() {
+    if (!playing_ || !graph_.video) return;
+    const VideoSettings& v = *graph_.video;
+    const double now = glfwGetTime();
+    // The frame the clock is at: frames whose evaluation didn't finish in time are skipped, so
+    // the picture keeps the clip's pace (playback proper, with sound, follows the audio clock).
+    // With sound the clock is the sound's, so the picture can't drift from it.
+    const bool sound = audio_ && audio_->active();
+    if (sound) audio_->setMuted(mute_);
+    const double elapsed = sound ? audio_->clock() : now - playClock_;
+    long f = playFrom_ + long(std::floor(elapsed * v.fps()));
+    if (f > v.frameEnd) {
+        if (!loop_) {
+            setFrame(v.frameEnd);
+            setPlaying(false);
+            return;
+        }
+        f = v.frameStart + (f - v.frameStart) % std::max(1, v.frameCount());
+        playFrom_ = int(f);
+        playClock_ = now;
+        if (sound) startSound(playFrom_);
+    }
+    setFrame(int(f));
+}
+
+std::vector<float> App::timelineKeys() {
+    std::vector<float> keys;
+    const Graph& g = currentGraph();
+    auto add = [&](const Node& n) {
+        for (const auto& [param, curve] : n.animation)
+            for (const anim::Key& k : curve.keys()) keys.push_back(k.frame);
+    };
+    const std::set<int>& sel = editor_.selection();
+    if (sel.empty()) {
+        for (const auto& [id, n] : g.nodes()) add(*n);
+    } else {
+        for (const int id : sel)
+            if (const Node* n = g.find(id)) add(*n);
+    }
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return keys;
+}
+
+void App::editTimelineKeys(const std::vector<float>& frames, int moveBy, bool remove, int interp) {
+    // The keys shown on the Timeline are those of the selected nodes, or of every node.
+    Graph& g = currentGraph();
+    std::vector<Node*> nodes;
+    const std::set<int>& sel = editor_.selection();
+    if (sel.empty()) {
+        for (const auto& [id, n] : g.nodes()) nodes.push_back(n.get());
+    } else {
+        for (const int id : sel)
+            if (Node* n = g.find(id)) nodes.push_back(n);
+    }
+    auto picked = [&](float f) {
+        for (const float s : frames)
+            if (std::fabs(s - f) < 0.5f) return true;
+        return false;
+    };
+    // A change still in progress is its own step; this edit is one more.
+    if (historyDirty_) {
+        commitHistory();
+        historyDirty_ = false;
+    }
+    for (Node* n : nodes) {
+        for (auto it = n->animation.begin(); it != n->animation.end();) {
+            anim::FCurve& c = it->second;
+            std::vector<anim::Key> moving;
+            for (const anim::Key& k : c.keys())
+                if (picked(k.frame)) moving.push_back(k);
+            for (const anim::Key& k : moving) c.remove(k.frame);
+            if (!remove)
+                for (anim::Key k : moving) {
+                    // Moved keys replace any key where they land, as in Blender.
+                    k.frame += float(moveBy);
+                    c.insert(k.frame, k.value, interp >= 0 ? interp : k.interp);
+                }
+            it = c.empty() ? n->animation.erase(it) : std::next(it);
+        }
+    }
+    anim::resolve(graph_, float(graph_.video->frame));
+    modified_ = true;
+    evalDirty_ = true;
+    commitHistory();
+}
+
+void App::drawTimelineWindow() {
+    // A layout made before the Timeline existed has no place for it: it goes where the
+    // filmstrip is docked (or the layout is rebuilt), rather than floating over the panels.
+    if (!timelineDockChecked_[workspace_]) {
+        timelineDockChecked_[workspace_] = true;
+        if (!ImGui::FindWindowSettingsByID(ImHashStr(panelId("Timeline").c_str()))) {
+            const ImGuiWindowSettings* lib = ImGui::FindWindowSettingsByID(ImHashStr(panelId("Library").c_str()));
+            if (lib && lib->DockId && ImGui::DockBuilderGetNode(lib->DockId))
+                ImGui::DockBuilderDockWindow(panelId("Timeline").c_str(), lib->DockId);
+            else
+                resetLayout_ = true;
+        }
+    }
+    if (ImGui::Begin(("Timeline" + panelId("Timeline")).c_str(), &showTimeline_, kCanvasFlags)) {
+        VideoSettings& v = *graph_.video;
+        // A proxy being built shows its progress on the Timeline (the first clip's).
+        timeline_.proxyProgress = -1;
+        if (const int clip = graph_.firstOfType(MovieClipNode::staticInfo().type))
+            if (const Node* n = graph_.find(clip)) {
+                const video::proxy::Status ps = video::proxy::status(n->paramS(0));
+                if (ps.state == video::proxy::Queued || ps.state == video::proxy::Building) timeline_.proxyProgress = ps.progress;
+            }
+        const Timeline::Actions a = timeline_.draw(v, timelineKeys(), playing_, loop_, mute_, autoKey_);
+        scrubbing_ = a.scrubbing;
+        if (a.rangeChanged) markChanged(false);
+        if (a.setFrame) {
+            setFrame(a.frame);
+            // Scrubbing while playing carries on from where the playhead was put.
+            playFrom_ = graph_.video->frame;
+            playClock_ = glfwGetTime();
+            if (playing_) startSound(playFrom_);
+        }
+        if (a.togglePlay) setPlaying(!playing_);
+        if (!a.keyFrames.empty() && (a.moveKeys || a.deleteKeys || a.setInterp >= 0))
+            editTimelineKeys(a.keyFrames, a.moveKeys, a.deleteKeys, a.setInterp);
+    }
+    ImGui::End();
+}
+
 void App::openExportWindow() {
+    if (videoProject()) return openVideoExportWindow();
     showExport_ = true;
     focusExport_ = true;
     // Suggest a file the first time: named after the source photo, as batches are, next to the
@@ -2919,6 +3279,192 @@ void App::openExportWindow() {
         }
         std::snprintf(exportPath_, sizeof(exportPath_), "%s", path.c_str());
     }
+}
+
+void App::openVideoExportWindow() {
+    showVideoExport_ = true;
+    focusVideoExport_ = true;
+    if (!graph_.video || !graph_.firstOfType(VideoOutputNode::staticInfo().type)) return;
+    if (!videoCustomRange_) videoFrom_ = graph_.video->frameStart, videoTo_ = graph_.video->frameEnd;
+    // Next to the project (or the clip), named after it, as the first suggestion.
+    if (!videoExportPath_[0]) {
+        std::filesystem::path base = projectPath_.empty() ? std::filesystem::path("export") : u8ToPath(projectPath_).replace_extension();
+        if (projectPath_.empty())
+            if (const int clip = graph_.firstOfType(MovieClipNode::staticInfo().type))
+                if (const std::string f = graph_.find(clip)->paramS(0); !f.empty()) base = u8ToPath(f).replace_extension();
+        base += video::ExportSettings::fromNode(*graph_.find(graph_.firstOfType(VideoOutputNode::staticInfo().type)), 1, 1).extension();
+        std::snprintf(videoExportPath_, sizeof(videoExportPath_), "%s", pathToU8(base).c_str());
+    }
+}
+
+// Blender's Output Properties for a movie, as a window: the encoder settings are the Video Output
+// node's params, so they stay with the project; the render runs on a background thread.
+void App::drawVideoExportWindow() {
+    // Report a job that just ended (the window may be closed meanwhile: the status bar says it too).
+    const bool busy = videoExport_.busy();
+    if (videoExportWasBusy_ && !busy) {
+        const video::ExportJob::Result r = videoExport_.result();
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.1f s", r.seconds);
+        if (r.ok) videoExportDone_ = "Exported " + r.path + " in " + buf;
+        else if (r.cancelled) videoExportDone_ = "Export cancelled";
+        else videoExportDone_ = "Export failed: " + r.error;
+        status_ = videoExportDone_;
+    }
+    videoExportWasBusy_ = busy;
+    if (!showVideoExport_) return;
+    ImGui::SetNextWindowSize(ui::windowSize(520, 460), ImGuiCond_FirstUseEver);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                            ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    if (focusVideoExport_) ImGui::SetNextWindowFocus();
+    focusVideoExport_ = false;
+    if (!ImGui::Begin("Export Video", &showVideoExport_, ImGuiWindowFlags_NoDocking)) {
+        ImGui::End();
+        return;
+    }
+    Node* out = graph_.firstOfType(VideoOutputNode::staticInfo().type) ? graph_.find(graph_.firstOfType(VideoOutputNode::staticInfo().type)) : nullptr;
+    if (!graph_.video || !out) {
+        ImGui::TextWrapped("This video project has no Video Output node: add one to export.");
+        ImGui::End();
+        return;
+    }
+    const NodeInfo& info = VideoOutputNode::staticInfo();
+    auto edited = [&] { markChanged(false); };
+    auto slug = [](const std::vector<std::string>& v) {
+        std::string z;
+        for (const std::string& e : v) z += e + '\0';
+        return z;
+    };
+
+    ImGui::BeginDisabled(busy);
+    // Preset: the web and phone H.264/HEVC files, ProRes for editing.
+    ImGui::TextUnformatted("Preset");
+    {
+        int preset = std::clamp(out->paramI(0), 0, 3);
+        const std::string items = slug(info.params[0].options);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::Combo("##vidPreset", &preset, items.c_str())) {
+            out->params[0] = preset;
+            // The path's extension follows the container (.mp4 or .mov).
+            auto pth = u8ToPath(videoExportPath_);
+            pth.replace_extension(video::ExportSettings::fromNode(*out, 1, 1).extension());
+            std::snprintf(videoExportPath_, sizeof(videoExportPath_), "%s", pathToU8(pth).c_str());
+            edited();
+        }
+    }
+    const bool web = out->paramI(0) == VideoOutputNode::PresetWeb;
+    const bool prores = out->paramI(0) >= VideoOutputNode::PresetProRes;
+    ImGui::TextDisabled(web                                              ? "H.264, plays anywhere: web, phones, social media."
+                        : out->paramI(0) == VideoOutputNode::PresetWebHdr ? "HEVC 10-bit, HDR on phones and HDR displays."
+                        : prores && out->paramI(0) == VideoOutputNode::PresetProRes ? "ProRes 422 HQ 10-bit, for editing and grading."
+                                                                                      : "ProRes 4444 with alpha, for compositing.");
+    if (!web) {
+        ImGui::TextUnformatted("Dynamic Range");
+        int range = std::clamp(out->paramI(1), 0, 2);
+        const char* names[] = {"SDR", "HLG", "PQ"};
+        if (ui::Segmented("##vidRange", &range, names, 3)) out->params[1] = range, edited();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("SDR Rec.709, or HDR Rec.2100 with the HLG or PQ transfer.");
+    }
+    if (!prores) {
+        ImGui::TextUnformatted("Quality (CRF)");
+        int q = std::clamp(out->paramI(2), 0, 51);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderInt("##vidQuality", &q, 0, 51)) out->params[2] = q, edited();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("x264/x265's constant rate factor: lower is better and bigger. 18 is visually lossless.");
+    }
+    ImGui::TextUnformatted("Long Edge");
+    {
+        int e = std::max(0, out->paramI(3));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputInt("##vidEdge", &e, 100, 1000)) out->params[3] = std::clamp(e, 0, 16384), edited();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixels along the longer side; 0 keeps the clip's size.");
+    }
+    {
+        bool audio = out->paramB(4);
+        if (ui::Toggle("Include sound", &audio)) out->params[4] = audio, edited();
+    }
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Frames");
+    {
+        int mode = videoCustomRange_ ? 1 : 0;
+        const char* modes[] = {"Scene Range", "Custom"};
+        if (ui::Segmented("##vidFrames", &mode, modes, 2)) {
+            videoCustomRange_ = mode == 1;
+            if (!videoCustomRange_) videoFrom_ = graph_.video->frameStart, videoTo_ = graph_.video->frameEnd;
+        }
+        if (videoCustomRange_) {
+            ImGui::SetNextItemWidth(120);
+            ImGui::InputInt("##vidFrom", &videoFrom_, 0, 0);
+            ImGui::SameLine();
+            ImGui::TextUnformatted("to");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120);
+            ImGui::InputInt("##vidTo", &videoTo_, 0, 0);
+            videoTo_ = std::max(videoTo_, videoFrom_);
+        } else {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%d to %d", graph_.video->frameStart, graph_.video->frameEnd);
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("File");
+    {
+        const float browseW = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
+        ImGui::SetNextItemWidth(-browseW - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputText("##vidPath", videoExportPath_, sizeof(videoExportPath_));
+        ImGui::SameLine();
+        if (ImGui::Button("Browse...")) {
+            const video::ExportSettings s = video::ExportSettings::fromNode(*out, 1, 1);
+            const char* ext = s.extension() + 1;
+            if (auto p = saveFileDialog("Export video", s.extension() == std::string(".mp4") ? "MP4 video|*.mp4|All files|*.*" : "QuickTime video|*.mov|All files|*.*", ext))
+                std::snprintf(videoExportPath_, sizeof(videoExportPath_), "%s", p->c_str());
+        }
+    }
+    ImGui::EndDisabled();
+
+    const video::ExportSettings s = video::ExportSettings::fromNode(*out, videoFrom_, videoTo_);
+    std::string why;
+    if (!video::ffmpegAvailable()) why = video::ffmpegMissingMessage();
+    else if (!video::encoderAvailable(s)) why = std::string("This FFmpeg has no ") + video::encoderName(s) + " encoder: pick another preset.";
+    else if (!videoExportPath_[0]) why = "Choose a file";
+    if (!why.empty() && !busy) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", why.c_str());
+
+    ImGui::Separator();
+    auto clock = [](double sec) {
+        const int t = int(sec + 0.5);
+        char b[24];
+        if (t >= 3600) std::snprintf(b, sizeof b, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+        else std::snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
+        return std::string(b);
+    };
+    if (busy) {
+        const video::ExportJob::Progress pr = videoExport_.progress();
+        const float frac = pr.total ? float(pr.done) / pr.total : 0.0f;
+        const std::string label = "Frame " + std::to_string(pr.done) + " / " + std::to_string(pr.total);
+        ImGui::ProgressBar(frac, ImVec2(-ImGui::CalcTextSize("Cancel").x - 30, 0), label.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) videoExport_.cancel();
+        ImGui::TextDisabled("Elapsed %s%s", clock(pr.elapsed).c_str(),
+                            pr.remaining >= 0 ? ("   Remaining about " + clock(pr.remaining)).c_str() : "");
+    } else {
+        ImGui::BeginDisabled(!why.empty());
+        if (ui::PrimaryButton("Export", ImVec2(160, 0))) {
+            auto pth = u8ToPath(videoExportPath_);
+            pth.replace_extension(s.extension());  // keep the extension in step with the container
+            std::snprintf(videoExportPath_, sizeof(videoExportPath_), "%s", pathToU8(pth).c_str());
+            videoExportDone_.clear();
+            videoExport_.start(graph_.toJson(), out->id, videoExportPath_, s, gpuDevice_ && gpu::available());
+        }
+        ImGui::EndDisabled();
+        if (!videoExportDone_.empty()) {
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", videoExportDone_.c_str());
+        }
+    }
+    ImGui::End();
 }
 
 void App::startExport(std::vector<ExportItem> items, int inputNode) {
@@ -3193,7 +3739,9 @@ void App::drawPreferencesWindow() {
             ImGui::SeparatorText("Node Headers");
             colorTable("##cats", theme::CatInputOutput, theme::ImageBackground);
             ImGui::SeparatorText("Viewer");
-            colorTable("##viewer", theme::ImageBackground, theme::kCols);
+            colorTable("##viewer", theme::ImageBackground, theme::KeyAnimated);
+            ImGui::SeparatorText("Keyframes");
+            colorTable("##keys", theme::KeyAnimated, theme::kCols);
             break;
         }
         case 2:  // Viewer
@@ -3849,7 +4397,7 @@ bool App::pathValid(const NodePath& p) {
 
 NodePath App::resultTarget() {
     if (pathValid(previewPath_)) return previewPath_;
-    int out = graph_.firstOfType(OutputNode::staticInfo().type);
+    const int out = graph_.resultNode();
     return out ? NodePath{out} : NodePath{};
 }
 
@@ -3986,8 +4534,14 @@ void App::updateTextures() {
     if (!src || src->info().type != ImageInputNode::staticInfo().type)
         src = graph_.find(graph_.firstOfType(ImageInputNode::staticInfo().type));
     ImagePtr left;
+    Value leftGpu;
     const ColorManagement& cm = graph_.colorManagement;
-    if (src && !src->paramS(0).empty()) {
+    if (videoProject()) {
+        // A video's Original is its Movie Clip at the playhead, evaluated with the graph.
+        left = clipShown_;
+        leftGpu = clipShownGpu_;
+        src = nullptr;
+    } else if (src && !src->paramS(0).empty()) {
         const auto& in = static_cast<const ImageInputNode&>(*src);
         // Never decode here: the evaluator does, and the panel fills in once it has.
         ImagePtr decoded = cache_.cached(in.paramS(0), in.decode(cm.linear), proxyEdge_);
@@ -4005,11 +4559,13 @@ void App::updateTextures() {
     // Changing the view transform only redraws; the graph's values are unaffected.
     const bool cmChanged = !(cm == shownCm_);
     shownCm_ = cm;
-    if (left != leftShown_) dropDetail(left_);
-    if (left != leftShown_ || cmChanged) {
+    const bool leftChanged = left != leftShown_ || leftGpu.v != leftShownGpu_.v;
+    if (leftChanged) dropDetail(left_);
+    if (leftChanged || cmChanged) {
         leftShown_ = left;
-        if (left) {
-            requestDisplay(kSlotLeft, left, false, false);
+        leftShownGpu_ = leftGpu;
+        if (left || !leftGpu.empty()) {
+            requestDisplay(kSlotLeft, left, false, false, false, leftGpu);
         } else {
             dropDisplay(kSlotLeft);
             leftTex_.reset();
@@ -4049,6 +4605,12 @@ void App::updateTextures() {
             const size_t m = submittedViewers_;
             const Value gpuMask = m < res->gpuImages.size() ? res->gpuImages[m] : Value();
             if (res->images[m] || !gpuMask.empty()) requestDisplay(kSlotMask, res->images[m], false, false, true, gpuMask);
+        }
+        // ...and a video's clip, for the Original, after them.
+        if (originalTarget_ >= 0 && res->images.size() > size_t(originalTarget_)) {
+            const size_t o = size_t(originalTarget_);
+            clipShown_ = res->images[o];
+            clipShownGpu_ = o < res->gpuImages.size() ? res->gpuImages[o] : Value();
         }
     }
     if (res && res->tilesDone) {

@@ -17,6 +17,7 @@
 #include "ui/Style.h"
 #include "ui/Widgets.h"
 #include "io/Paths.h"
+#include "io/Video.h"
 #include "io/ProjectFile.h"
 #include "core/Parallel.h"
 
@@ -391,6 +392,18 @@ void LibraryPanel::work() {
         }
         Result r{job.index, job.gen, job.path, job.copy, nullptr, {}, job.edge != library::kThumbEdge};
         std::string err;
+        if (video::isVideoPath(job.path)) {
+            // A clip shows a frame from the clip itself: its edit is a video project, which the
+            // photo renderer can't draw. After a save (render) the frame is stored in the sidecar,
+            // so the Library still has a picture when FFmpeg isn't there.
+            if (!r.preview) r.duration = library::clipDuration(job.path);
+            if (!r.preview && !job.render && !job.meta.thumb.empty()) r.image = library::decodeThumb(job.meta.thumb);
+            if (!r.image) r.image = library::loadThumbnail(job.path, job.edge, err);
+            if (r.image && !r.preview && job.render) r.store = library::encodeThumb(*r.image);
+            std::lock_guard lock(mutex_);
+            if (job.gen == gen_) results_.push_back(std::move(r));
+            continue;
+        }
         if (r.preview) {
             // A large preview: the edit rendered at that size, or the photo itself.
             if (job.meta.edited && library::hasSidecar(job.path, job.copy)) {
@@ -436,6 +449,7 @@ void LibraryPanel::poll() {
             continue;
         }
         it.tex.upload(*r.image);
+        if (r.duration > 0) it.duration = r.duration;
         if (!r.store.empty()) {
             it.meta.thumb = std::move(r.store);
             writeMeta(r.index);
@@ -693,6 +707,28 @@ LibraryPanel::Actions LibraryPanel::drawStrip(Actions a) {
     return a;
 }
 
+// A clip's mark in the grid: a clapperboard in the corner and its length ("0:12", "1:02:03") at
+// the bottom left. Without a decoded frame (no FFmpeg) the clapperboard is also the placeholder.
+void LibraryPanel::drawClipBadge(ImDrawList* dl, const Item& it, ImVec2 b0, ImVec2 b1) const {
+    if (!it.tex.valid()) {
+        const ImVec2 ts = ImGui::CalcTextSize(ICON_FILM);
+        dl->AddText(ImVec2((b0.x + b1.x - ts.x) * 0.5f, (b0.y + b1.y - ts.y) * 0.5f), IM_COL32(120, 120, 130, 255), ICON_FILM);
+    }
+    if (it.duration <= 0) return;
+    const long total = std::lround(it.duration);
+    char text[24];
+    if (total >= 3600) std::snprintf(text, sizeof text, "%ld:%02ld:%02ld", total / 3600, total / 60 % 60, total % 60);
+    else std::snprintf(text, sizeof text, "%ld:%02ld", total / 60, total % 60);
+    const ImVec2 ts = ImGui::CalcTextSize(text);
+    // Above the colour label's bar, at the bottom left: the stack badge owns the bottom right.
+    // A virtual copy's page corner also sits there, so the badge steps past it.
+    const float x0 = b0.x + (it.copy > 0 ? 20 : 5);
+    const ImVec2 r0(x0, b1.y - 8 - ts.y - 4), r1(x0 + ts.x + 10, b1.y - 8);
+    if (r1.x > b1.x - 4) return;  // a thumbnail too small to hold it
+    dl->AddRectFilled(r0, r1, IM_COL32(0, 0, 0, 190), 2.0f);
+    dl->AddText(ImVec2(r0.x + 5, r0.y + 2), IM_COL32_WHITE, text);
+}
+
 void LibraryPanel::drawThumb(ImDrawList* dl, int i, ImVec2 b0, ImVec2 b1) const {
     const Item& it = *items_[size_t(i)];
     // The thumbnail, fitted into its box; rejected photos are dimmed as in Lightroom.
@@ -713,6 +749,7 @@ void LibraryPanel::drawThumb(ImDrawList* dl, int i, ImVec2 b0, ImVec2 b1) const 
         dl->AddLine(ImVec2(b0.x + 6, b0.y + 6), ImVec2(b0.x + 16, b0.y + 16), red, 2.5f);
         dl->AddLine(ImVec2(b0.x + 16, b0.y + 6), ImVec2(b0.x + 6, b0.y + 16), red, 2.5f);
     }
+    if (video::isVideoPath(it.path)) drawClipBadge(dl, it, b0, b1);
     if (it.copy > 0) {
         // Lightroom marks virtual copies with a turned-up page corner at the bottom left.
         const ImVec2 c(b0.x, b1.y);
@@ -1101,7 +1138,7 @@ void LibraryPanel::findDuplicates() {
     // Virtual copies share their photo's file, so only the photos are compared.
     std::vector<std::string> paths;
     for (const auto& it : items_)
-        if (it->copy == 0) paths.push_back(it->path);
+        if (it->copy == 0 && !video::isVideoPath(it->path)) paths.push_back(it->path);  // hashing whole clips is slow
     if (paths.size() < 2) {
         status = "Find Duplicates needs two or more photos";
         return;

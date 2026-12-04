@@ -55,8 +55,13 @@ bool UiScript::load(const std::string& path, std::string& err) {
             float n = 1;
             in >> n;
             push("wait", n);
-        } else if (op == "settle" || op == "quit") {
+        } else if (op == "settle" || op == "quit" || op == "play" || op == "pause") {
             push(op);
+        } else if (op == "frame" || op == "openvideo") {
+            std::string rest;
+            std::getline(in >> std::ws, rest);
+            if (rest.size() >= 2 && rest.front() == '"' && rest.back() == '"') rest = rest.substr(1, rest.size() - 2);
+            push(op, 0, 0, rest);
         } else if (std::string t, u; (op == "click" || op == "doubleclick" || op == "clickat" || op == "move" || op == "moveat" ||
                                        op == "drag" || op == "dragat" || op == "dragto" || op == "expect") &&
                                       readTarget(in, t)) {
@@ -134,6 +139,7 @@ static ImGuiKey keyFromName(const std::string& n) {
     if (n == "backspace") return ImGuiKey_Backspace;
     if (n == "tab") return ImGuiKey_Tab;
     if (n == "slash") return ImGuiKey_Slash;
+    if (n == "space") return ImGuiKey_Space;
     if (n == "up") return ImGuiKey_UpArrow;
     if (n == "down") return ImGuiKey_DownArrow;
     if (n == "left") return ImGuiKey_LeftArrow;
@@ -152,11 +158,20 @@ std::string UiScript::step(bool evalIdle, bool& quit) {
         quit = true;
         return {};
     }
+    ImGuiIO& io = ImGui::GetIO();
     if (wait_ > 0) {
+        if (mouseSet_) io.AddMousePosEvent(mx_, my_);
         --wait_;
         return {};
     }
-    ImGuiIO& io = ImGui::GetIO();
+    // The script's mouse stays where it was put. Without input callbacks GLFW's backend still
+    // polls the real cursor while the window has focus (as on Linux, where a new window gets it);
+    // the script's position, queued after it, wins.
+    if (mouseSet_) io.AddMousePosEvent(mx_, my_);
+    auto setMouse = [&](float x, float y) {
+        mx_ = x, my_ = y, mouseSet_ = true;
+        io.AddMousePosEvent(x, y);
+    };
     const Step& s = steps_[pos_];
     std::string shot;
     if (s.op == "settle") {
@@ -179,10 +194,10 @@ std::string UiScript::step(bool evalIdle, bool& quit) {
         if (s.op == "moveto") {
             ax_ = it->min.x + (it->max.x - it->min.x) * s.a;
             ay_ = it->min.y + (it->max.y - it->min.y) * s.b;
-            io.AddMousePosEvent(ax_, ay_);
+            setMouse(ax_, ay_);
         } else if (s.op == "movetoward") {
             const float cx = (it->min.x + it->max.x) * 0.5f, cy = (it->min.y + it->max.y) * 0.5f;
-            io.AddMousePosEvent(ax_ + (cx - ax_) * s.a, ay_ + (cy - ay_) * s.a);
+            setMouse(ax_ + (cx - ax_) * s.a, ay_ + (cy - ay_) * s.a);
         }
     } else if (s.op == "items") {
         for (const uiitems::Item& it : uiitems::all())
@@ -190,9 +205,9 @@ std::string UiScript::step(bool evalIdle, bool& quit) {
                 std::fprintf(stderr, "  %s/%s  (%.0f,%.0f)-(%.0f,%.0f)%s%s\n", it.window.c_str(), it.name.c_str(), it.min.x,
                              it.min.y, it.max.x, it.max.y, it.id.empty() ? "" : "  ##", it.id.c_str());
     } else if (s.op == "moveby") {
-        io.AddMousePosEvent(ax_ + s.a, ay_ + s.b);
+        setMouse(ax_ + s.a, ay_ + s.b);
     } else if (s.op == "move") {
-        io.AddMousePosEvent(s.a, s.b);
+        setMouse(s.a, s.b);
     } else if (s.op == "down" || s.op == "up") {
         io.AddMouseButtonEvent(int(s.a), s.op == "down");
     } else if (s.op == "wheel") {
@@ -217,6 +232,8 @@ std::string UiScript::step(bool evalIdle, bool& quit) {
         timed_ = now;
     } else if (s.op == "quit") {
         quit = true;
+    } else if (s.op == "frame" || s.op == "play" || s.op == "pause" || s.op == "openvideo") {
+        appCommands_.emplace_back(s.op, s.s);
     }
     ++pos_;
     return shot;

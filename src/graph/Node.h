@@ -6,6 +6,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "core/Animation.h"
+
 #include "core/ColorManagement.h"
 #include "core/Value.h"
 
@@ -141,6 +143,10 @@ struct NodeInfo {
     // Params are edited only in the Inspector (like Blender's sidebar-only node properties), for
     // nodes with too many sliders to fit on the node body. Pin-backed params still show on pins.
     bool compact = false;
+    // Reads the frame being evaluated (EvalContext::frame): the evaluator keys it on the frame.
+    bool timeDependent = false;
+    // Offered in the Add menu only in video projects (Movie Clip, Scene Time...).
+    bool videoOnly = false;
 };
 
 // A rectangle of pixels.
@@ -194,6 +200,14 @@ struct EvalContext {
     // floats (Precision: Auto), which halves the memory traffic per-pixel nodes are bound by.
     bool gpu = false;
     bool gpuHalf = false;
+
+    // Video projects (Graph::video): the frame being evaluated (from 1) and the frame rate.
+    // Photo projects stay at frame 1.
+    int frame = 1;
+    double fps = 30.0;
+    // Playback: how many frames after this one a Movie Clip should start decoding in the
+    // background, so the next frames are ready when asked for. No effect on the result.
+    int readAhead = 0;
 };
 
 class Node {
@@ -202,6 +216,10 @@ public:
     virtual const NodeInfo& info() const = 0;
     // inputs[i] is already filled with the fallback param value for unconnected pins that have one.
     virtual void evaluate(EvalContext& ctx, const std::vector<Value>& inputs, std::vector<Value>& outputs) = 0;
+
+    // Whether the output depends on the frame (NodeInfo::timeDependent, or on the params, as
+    // for an Expression that reads `frame`).
+    virtual bool timeDependent() const { return info().timeDependent; }
 
     // Extra per-node state beyond params (node groups store their inner graph here).
     virtual void saveExtra(nlohmann::json&) const {}
@@ -295,6 +313,9 @@ public:
     bool muted = false;      // M: bypass, inputs pass straight through to matching outputs
     bool collapsed = false;  // H: drawn as a compact title bar
     std::string label;       // F2: custom title (empty = type name)
+    // Keyframes by param index (core/Animation.h). graph/Animate.h applies them before a frame
+    // is evaluated, so params always hold the current frame's values.
+    anim::Animation animation;
 
     const std::string& title() const { return label.empty() ? info().displayName : label; }
 };

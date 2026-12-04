@@ -1,0 +1,36 @@
+# Keyframes in a video project: I over a slider keys it, the slider shows its state (yellow on
+# a key, orange changed, green between keys) and the Timeline shows the keys as diamonds.
+openvideo tests/ui/clip.mp4
+settle
+moveat "Inspector/Exposure" 0.5 0.5
+key i
+settle
+expect "Inspector/Exposure"
+shot build/smoke/keys_first.png
+clickat "Timeline/track" 0.6 0.7
+settle
+dragat "Inspector/Exposure" 0.5 0.5 60 0
+settle
+shot build/smoke/keys_changed.png
+moveat "Inspector/Exposure" 0.5 0.5
+key i
+settle
+shot build/smoke/keys_second.png
+clickat "Timeline/track" 0.3 0.7
+settle
+shot build/smoke/keys_between.png
+# Drag the second key (frame 29) left, then delete it with X.
+dragat "Timeline/track" 0.6 0.6 -150 0
+settle
+shot build/smoke/keys_moved.png
+key x
+settle
+shot build/smoke/keys_deleted.png
+# Auto Keying keys a change on the current frame.
+click "Timeline/Auto Keying"
+clickat "Timeline/track" 0.85 0.7
+settle
+dragat "Inspector/Contrast" 0.5 0.5 40 0
+settle
+shot build/smoke/keys_auto.png
+quit

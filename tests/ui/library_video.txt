@@ -1,0 +1,24 @@
+# Library with clips: make build/smoke/libvideo with a_photo.png and b_clip.mp4 (tests/ui/clip.mp4), then
+#   Refractory build/smoke/libvideo --script tests/ui/library_video.txt
+# The photo opens first with the filmstrip; Right opens the clip (its sidecar becomes a video
+# project, in the Video workspace) and the filmstrip goes away; G shows the Grid with the clip's
+# thumbnail and duration badge, and 4 and P rate and flag it as a photo (writing b_clip.mp4.refract).
+settle
+wait 20
+settle
+shot build/smoke/libvideo_photo.png
+key right
+settle
+wait 40
+settle
+expect "Timeline/Play"
+shot build/smoke/libvideo_clip.png
+key g
+settle
+wait 40
+settle
+key 4
+key p
+settle
+shot build/smoke/libvideo_grid.png
+quit

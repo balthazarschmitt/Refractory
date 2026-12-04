@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "graph/Animate.h"
 #include "graph/NodeRegistry.h"
 #include "io/Paths.h"
 
@@ -38,6 +39,7 @@ Node* Graph::cloneNode(const Node& src, float x, float y) {
         n->muted = src.muted;
         n->collapsed = src.collapsed;
         n->label = src.label;
+        n->animation = src.animation;
     }
     return n;
 }
@@ -229,6 +231,11 @@ int Graph::firstOfType(const std::string& type) const {
     return 0;
 }
 
+int Graph::resultNode() const {
+    if (const int id = firstOfType("io.output")) return id;
+    return firstOfType("io.video_output");
+}
+
 Frame* Graph::addFrame(float x, float y, float w, float h) {
     Frame f;
     f.id = nextId_++;
@@ -255,6 +262,7 @@ void Graph::clear() {
     links_.clear();
     frames_.clear();
     colorManagement = {};
+    video.reset();
     nextId_ = 1;
 }
 
@@ -282,6 +290,9 @@ nlohmann::json Graph::toJson(const fs::path* baseDir) const {
         if (n->muted) o["muted"] = true;
         if (n->collapsed) o["collapsed"] = true;
         if (!n->label.empty()) o["label"] = n->label;
+        // Keys by param name, as params are, so they survive params being added or reordered.
+        for (const auto& [i, curve] : n->animation)
+            if (!curve.empty() && i >= 0 && i < int(descs.size())) o["anim"][descs[size_t(i)].name] = curve.toJson();
         jn.push_back(o);
     }
     auto& jl = j["links"] = nlohmann::json::array();
@@ -295,6 +306,7 @@ nlohmann::json Graph::toJson(const fs::path* baseDir) const {
     }
     // Legacy graphs (and group insides) write nothing, so their files stay as older builds wrote them.
     if (colorManagement != ColorManagement{}) j["colorManagement"] = colorManagement.toJson();
+    if (video) j["video"] = video->toJson();
     return j;
 }
 
@@ -364,6 +376,14 @@ void Graph::fromJson(const nlohmann::json& j, const fs::path* baseDir) {
         node->muted = o.value("muted", false);
         node->collapsed = o.value("collapsed", false);
         node->label = o.value("label", std::string());
+        if (auto ja = o.find("anim"); ja != o.end() && ja->is_object()) {
+            for (size_t i = 0; i < descs.size(); ++i) {
+                auto c = ja->find(descs[i].name);
+                if (c == ja->end() || !anim::animatable(descs[i].kind)) continue;
+                anim::FCurve curve = anim::FCurve::fromJson(*c, anim::width(descs[i]));
+                if (!curve.empty()) node->animation[int(i)] = std::move(curve);
+            }
+        }
         maxId = std::max(maxId, node->id);
         nodes_[node->id] = std::move(node);
     }
@@ -401,5 +421,6 @@ void Graph::fromJson(const nlohmann::json& j, const fs::path* baseDir) {
     }
     // Absent in projects from before scene-linear support: those keep the legacy working space.
     if (auto cm = j.find("colorManagement"); cm != j.end()) colorManagement = ColorManagement::fromJson(*cm);
+    if (auto v = j.find("video"); v != j.end()) video = VideoSettings::fromJson(*v);
     nextId_ = std::max(j.value("nextId", 1), maxId + 1);
 }

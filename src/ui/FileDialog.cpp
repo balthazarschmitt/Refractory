@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "nodes/io/IONodes.h"
+#include "nodes/io/VideoNodes.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -289,3 +290,11 @@ void chooseImageFile(Node& n, int param, const std::string& pathU8) {
 }
 
 bool takeRawChosen() { return std::exchange(rawChosen, false); }
+
+const char* pathDialogTitle(const Node& n) {
+    return n.info().type == MovieClipNode::staticInfo().type ? "Choose video" : "Choose image";
+}
+
+const char* pathFilter(const Node& n) {
+    return n.info().type == MovieClipNode::staticInfo().type ? video::kVideoFileFilter : kImageFileFilter;
+}

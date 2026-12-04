@@ -15,6 +15,7 @@
 #include "io/ImageCache.h"
 #include "nodes/group/GroupNodes.h"
 #include "nodes/io/IONodes.h"
+#include "nodes/io/VideoNodes.h"
 
 namespace {
 // Thrown when a graph can't be evaluated by region (evaluateRegion then returns null).
@@ -67,6 +68,9 @@ std::string Evaluator::baseKey(const Node& n, const EvalContext& ctx) const {
     key += nlohmann::json(n.params).dump();
     key += n.signatureExtra();
     if (n.muted) key += "|muted";
+    // Time-dependent nodes differ from frame to frame; everything else is keyed on resolved
+    // params, so it stays cached across frames until a value actually changes.
+    if (n.timeDependent()) key += "|t" + std::to_string(ctx.frame) + "@" + std::to_string(ctx.fps);
     if (ctx.linear()) key += "|linear";
     // GPU results differ from the CPU's in the last bits (and more in half precision).
     if (ctx.gpu) key += ctx.gpuHalf ? "|gpu16" : "|gpu32";
@@ -603,6 +607,19 @@ size_t Evaluator::bytes(Level l) const {
 
 void initContextSize(const Graph& g, EvalContext& ctx) {
     ctx.colorManagement = g.colorManagement;
+    if (g.video) {
+        ctx.frame = g.video->frame;
+        ctx.fps = g.video->fps();
+    }
+    // A video project's size is its clip's (the first Movie Clip that reads).
+    for (const auto& [id, n] : g.nodes()) {
+        if (n->info().type != MovieClipNode::staticInfo().type) continue;
+        video::Info info;
+        if (!static_cast<const MovieClipNode&>(*n).clipInfo(info)) continue;
+        MovieClipNode::workingSize(info, ctx, ctx.defaultW, ctx.defaultH);
+        ctx.scale = float(std::max(ctx.defaultW, ctx.defaultH)) / float(std::max(info.w, info.h));
+        return;
+    }
     if (!ctx.cache) return;
     for (const auto& [id, n] : g.nodes()) {
         if (n->info().type != ImageInputNode::staticInfo().type) continue;
@@ -635,6 +652,13 @@ bool initRegionContext(const Graph& g, EvalContext& ctx, float scale) {
     ctx.colorManagement = g.colorManagement;
     ctx.proxy = false;
     ctx.scale = scale;
+    for (const auto& [id, n] : g.nodes()) {
+        if (n->info().type != MovieClipNode::staticInfo().type) continue;
+        video::Info info;
+        if (!static_cast<const MovieClipNode&>(*n).clipInfo(info)) continue;
+        ImageCache::levelSize(info.w, info.h, scale, ctx.defaultW, ctx.defaultH);
+        return true;
+    }
     if (!ctx.cache) return false;
     for (const auto& [id, n] : g.nodes()) {
         if (n->info().type != ImageInputNode::staticInfo().type) continue;
@@ -728,6 +752,7 @@ void AsyncEvaluator::run() {
             initContextSize(g, ctx);
             ctx.gpu = job.options.gpu && gpu::available();
             ctx.gpuHalf = job.options.gpuHalf;
+            ctx.readAhead = job.options.readAhead;
             if (ctx.gpu) device.emplace();
             for (size_t t = 0; t < job.targets.size(); ++t) {
                 try {

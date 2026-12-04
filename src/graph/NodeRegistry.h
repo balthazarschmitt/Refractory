@@ -38,6 +38,7 @@ private:
 void registerAllNodes();
 
 void registerIONodes(NodeRegistry& r);
+void registerVideoNodes(NodeRegistry& r);
 void registerColorNodes(NodeRegistry& r);
 void registerDevelopNodes(NodeRegistry& r);
 void registerMathNodes(NodeRegistry& r);
