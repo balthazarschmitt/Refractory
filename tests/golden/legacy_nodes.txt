@@ -432,12 +432,8 @@ tex.gradient pushed out0 ba2ed7ca35c35c6d
 tex.gradient pushed out1 41774bc07a8790d5
 tex.noise default out0 ff87f1d357b7cb83
 tex.noise default out1 fb261017c3939394
-tex.noise pushed out0 78ba3e397f3986e3
-tex.noise pushed out1 28677c840f1a6b53
 tex.voronoi default out0 abb86a76794d2811
 tex.voronoi default out1 da03328f36ee84ec
-tex.voronoi pushed out0 0c3cbb26245e4ed7
-tex.voronoi pushed out1 64586f932f2c296e
 tex.wave default out0 49b6993999dd0653
 tex.wave default out1 a9a4466253f47573
 tex.wave p0=0 out0 327f65d7a76370e2

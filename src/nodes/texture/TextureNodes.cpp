@@ -15,8 +15,10 @@ constexpr float kPi = 3.14159265f;
 
 // Fills a Fac channel and a Color image of the context size from fn(u, v, x, y, fac, rgb), with
 // x, y in the full image's pixels (a region renders only its window).
+// vec: a Vector input (an image whose red and green are positions 0..1 across and down, as Map
+// UV's), used for u, v in place of the pixel's own position; null for the default coordinates.
 template <typename Fn>
-void texture(EvalContext& ctx, std::vector<Value>& out, int facPin, int colorPin, Fn&& fn) {
+void texture(EvalContext& ctx, std::vector<Value>& out, int facPin, int colorPin, Fn&& fn, const Image* vec = nullptr) {
     int bw, bh;
     resolveSize({}, ctx, bw, bh);
     bw = std::max(1, bw);
@@ -31,6 +33,11 @@ void texture(EvalContext& ctx, std::vector<Value>& out, int facPin, int colorPin
             size_t i = size_t(by) * bw + bx;
             const int x = bx + fr.x0, y = by + fr.y0;
             float u = ((x + 0.5f) / w - 0.5f) * aspect, v = (y + 0.5f) / h - 0.5f;
+            if (vec) {
+                const float* t = ImageSampler{vec, bw, bh}(bx, by);
+                u = std::isfinite(t[0]) ? (t[0] - 0.5f) * aspect : 0.0f;
+                v = std::isfinite(t[1]) ? t[1] - 0.5f : 0.0f;
+            }
             float f = 0, c[3] = {0, 0, 0};
             fn(u, v, x, y, f, c);
             fac->data[i] = f;
@@ -85,28 +92,50 @@ protected:
 
 uint32_t seedOf(const Node& n, int param) { return uint32_t(std::max(0, int(std::round(n.paramF(param))))); }
 
+// A texture's Vector input (pin 0), or null when nothing sized is wired to it.
+ImagePtr vectorIn(const std::vector<Value>& in) {
+    int w, h;
+    return !in.empty() && in[0].size(w, h) ? toImage(in[0], 0, 0) : nullptr;
+}
+bool hasVector(const std::vector<Value>& in) {
+    int w, h;
+    return !in.empty() && in[0].size(w, h);
+}
+float phaseOf(const Node& n, int param) {
+    const float p = n.paramF(param);
+    return std::isfinite(p) ? p : 0.0f;
+}
+
 class NoiseTextureNode : public TextureBase {
 public:
+    // W and Type were appended (older projects keep fBm at W 0); Vector is the only input.
     REFRACTORY_NODE({"tex.noise", "Noise Texture", "Texture",
-                  {},
+                  {{"Vector", PinType::Image}},
                   {{"Fac", PinType::Channel}, {"Color", PinType::Image}},
                   {ParamDesc::Float("Scale", 5.0f, 0.1f, 50.0f), ParamDesc::Float("Detail", 2.0f, 0.0f, 12.0f),
                    ParamDesc::Float("Roughness", 0.5f, 0.0f, 1.0f), ParamDesc::Float("Lacunarity", 2.0f, 1.0f, 4.0f),
-                   ParamDesc::Float("Distortion", 0.0f, 0.0f, 5.0f), ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f)}})
-    void evaluate(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
+                   ParamDesc::Float("Distortion", 0.0f, 0.0f, 5.0f), ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f),
+                   ParamDesc::FloatFree("W", 0.0f, -10.0f, 10.0f), ParamDesc::Enum("Type", 0, {"fBm", "Ridged", "Turbulence"})}})
+    bool plain() const { return params.size() < 8 || (paramF(6) == 0.0f && paramI(7) == 0); }
+    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override { return plain() && !hasVector(in); }
+    void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         const float scale = paramF(0), detail = paramF(1), rough = paramF(2), lac = paramF(3), dist = paramF(4);
         const uint32_t seed = seedOf(*this, 5);
+        const float phase = params.size() > 6 ? phaseOf(*this, 6) : 0.0f;
+        const int type = params.size() > 7 ? std::clamp(paramI(7), 0, 2) : 0;
+        const ImagePtr vec = vectorIn(in);
+        auto n = [&](float x, float y, uint32_t s) { return noise::fbmType(x, y, detail, rough, lac, s, type, phase); };
         texture(ctx, out, 0, 1, [&](float u, float v, int, int, float& f, float* c) {
             float x = u * scale, y = v * scale;
             if (dist > 0) {  // domain warp
-                x += (noise::fbm(x + 13.1f, y, detail, rough, lac, seed + 7) - 0.5f) * dist;
-                y += (noise::fbm(x, y + 7.7f, detail, rough, lac, seed + 11) - 0.5f) * dist;
+                x += (n(x + 13.1f, y, seed + 7) - 0.5f) * dist;
+                y += (n(x, y + 7.7f, seed + 11) - 0.5f) * dist;
             }
-            f = noise::fbm(x, y, detail, rough, lac, seed);
+            f = n(x, y, seed);
             c[0] = f;
-            c[1] = noise::fbm(x, y, detail, rough, lac, seed + 101);
-            c[2] = noise::fbm(x, y, detail, rough, lac, seed + 202);
-        });
+            c[1] = n(x, y, seed + 101);
+            c[2] = n(x, y, seed + 202);
+        }, vec.get());
     }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
         runGpu(ctx, out, R"(
@@ -127,18 +156,23 @@ public:
 class VoronoiTextureNode : public TextureBase {
 public:
     REFRACTORY_NODE({"tex.voronoi", "Voronoi Texture", "Texture",
-                  {},
+                  {{"Vector", PinType::Image}},
                   {{"Distance", PinType::Channel}, {"Color", PinType::Image}},
                   {ParamDesc::Float("Scale", 8.0f, 0.1f, 60.0f), ParamDesc::Float("Randomness", 1.0f, 0.0f, 1.0f),
-                   ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f)}})
-    void evaluate(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
+                   ParamDesc::Float("Seed", 0.0f, 0.0f, 100.0f), ParamDesc::FloatFree("W", 0.0f, -10.0f, 10.0f)}})
+    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override {
+        return (params.size() < 4 || paramF(3) == 0.0f) && !hasVector(in);
+    }
+    void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         const float scale = paramF(0), rnd = paramF(1);
         const uint32_t seed = seedOf(*this, 2);
+        const float phase = params.size() > 3 ? phaseOf(*this, 3) : 0.0f;
+        const ImagePtr vec = vectorIn(in);
         texture(ctx, out, 0, 1, [&](float u, float v, int, int, float& f, float* c) {
             int cx, cy;
-            f = std::min(1.0f, noise::voronoi(u * scale, v * scale, rnd, seed, cx, cy));
+            f = std::min(1.0f, noise::voronoiPhase(u * scale, v * scale, rnd, seed, phase, cx, cy));
             for (int k = 0; k < 3; ++k) c[k] = noise::hashFloat(cx, cy, seed, 10 + k);
-        });
+        }, vec.get());
     }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
         runGpu(ctx, out, R"(
@@ -208,13 +242,15 @@ public:
 class WaveTextureNode : public TextureBase {
 public:
     REFRACTORY_NODE({"tex.wave", "Wave Texture", "Texture",
-                  {},
+                  {{"Vector", PinType::Image}},
                   {{"Fac", PinType::Channel}, {"Color", PinType::Image}},
                   {ParamDesc::Enum("Type", 0, {"Bands", "Rings"}), ParamDesc::Enum("Profile", 0, {"Sine", "Saw", "Triangle"}),
                    ParamDesc::Float("Scale", 5.0f, 0.1f, 50.0f), ParamDesc::Float("Angle", 0.0f, -180.0f, 180.0f),
                    ParamDesc::Float("Distortion", 0.0f, 0.0f, 20.0f), ParamDesc::Float("Detail", 2.0f, 0.0f, 12.0f),
                    ParamDesc::Float("Phase", 0.0f, 0.0f, 1.0f)}})
-    void evaluate(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
+    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override { return !hasVector(in); }
+    void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
+        const ImagePtr vec = vectorIn(in);
         const int type = paramI(0), profile = paramI(1);
         const float scale = paramF(2), a = paramF(3) * kPi / 180.0f, dist = paramF(4), detail = paramF(5), phase = paramF(6);
         const float ca = std::cos(a), sa = std::sin(a);
@@ -229,7 +265,7 @@ public:
                 default: f = 0.5f + 0.5f * std::sin(n * 2.0f * kPi); break;           // sine
             }
             c[0] = c[1] = c[2] = f;
-        });
+        }, vec.get());
     }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>&, std::vector<Value>& out) override {
         const float a = paramF(3) * kPi / 180.0f;

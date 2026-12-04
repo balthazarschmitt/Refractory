@@ -241,4 +241,32 @@ public:
 
 }  // namespace
 
+// A character of the monospace font, centred in a cw x ch cell: coverage 0..1, row-major (the
+// ASCII node's glyphs).
+std::vector<float> glyphCell(int codepoint, int cw, int ch) {
+    std::vector<float> cell(size_t(std::max(0, cw)) * std::max(0, ch), 0.0f);
+    const std::vector<unsigned char>* data = fontData(3);
+    if (!data || cw <= 0 || ch <= 0) return cell;
+    stbtt_fontinfo info;
+    if (!stbtt_InitFont(&info, data->data(), stbtt_GetFontOffsetForIndex(data->data(), 0))) return cell;
+    int ascent, descent, gap;
+    stbtt_GetFontVMetrics(&info, &ascent, &descent, &gap);
+    const float scale = float(ch) / float(std::max(1, ascent - descent));
+    int adv, lsb;
+    stbtt_GetCodepointHMetrics(&info, codepoint, &adv, &lsb);
+    int x0, y0, x1, y1;
+    stbtt_GetCodepointBitmapBox(&info, codepoint, scale, scale, &x0, &y0, &x1, &y1);
+    const int gw = x1 - x0, gh = y1 - y0;
+    if (gw <= 0 || gh <= 0) return cell;
+    std::vector<unsigned char> glyph(size_t(gw) * gh);
+    stbtt_MakeCodepointBitmap(&info, glyph.data(), gw, gh, gw, scale, scale, codepoint);
+    const int ox = int(std::lround((cw - adv * scale) * 0.5f)) + x0, oy = int(std::lround(ascent * scale)) + y0;
+    for (int y = 0; y < gh; ++y)
+        for (int x = 0; x < gw; ++x) {
+            const int cx = ox + x, cy = oy + y;
+            if (cx >= 0 && cy >= 0 && cx < cw && cy < ch) cell[size_t(cy) * cw + cx] = glyph[size_t(y) * gw + x] / 255.0f;
+        }
+    return cell;
+}
+
 void registerWatermarkNodes(NodeRegistry& r) { r.add<WatermarkNode>(); }

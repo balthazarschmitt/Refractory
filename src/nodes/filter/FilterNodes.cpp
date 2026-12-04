@@ -9,6 +9,7 @@
 #include "gpu/PointOp.h"
 #include "nodes/ImageOps.h"
 #include "nodes/NodeUtil.h"
+#include "nodes/creative/Creative.h"
 
 using namespace nodeutil;
 using namespace imageops;
@@ -631,13 +632,24 @@ public:
     REFRACTORY_NODE({"filter.kuwahara", "Kuwahara", "Filter",
                   {{"Image", PinType::Image}},
                   {{"Image", PinType::Image}},
-                  {ParamDesc::Float("Size", 6.0f, 1.0f, 50.0f)}})
+                  // Mode and its settings were appended, so older projects stay Classic.
+                  {ParamDesc::Float("Size", 6.0f, 1.0f, 50.0f), ParamDesc::Enum("Mode", 0, {"Classic", "Anisotropic"}),
+                   ParamDesc::Float("Sharpness", 8.0f, 1.0f, 18.0f).when(1, 1),
+                   ParamDesc::Float("Alignment", 1.0f, 0.1f, 5.0f).when(1, 1)}})
+    bool anisotropic() const { return params.size() > 1 && paramI(1) == 1; }
     int roiPadding(const EvalContext& ctx) const override {
-        return std::max(1, int(std::round(paramF(0) * ctx.scale))) + 1;
+        // Anisotropic kernels stretch to twice the size along edges, plus the tensor's blur.
+        const int r = std::max(1, int(std::round(paramF(0) * ctx.scale)));
+        return anisotropic() ? 2 * r + 10 : r + 1;
     }
     void evaluate(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         ImagePtr src = toImage(in[0], 0, 0);
         if (!src) return;
+        if (anisotropic()) {
+            out[0] = Value(ImagePtr(creative::anisotropicKuwahara(*src, std::max(1.0f, paramF(0) * ctx.scale), paramF(2),
+                                                                  paramF(3), ctx.linear())));
+            return;
+        }
         const int w = src->w, h = src->h;
         const int r = std::max(1, int(std::round(paramF(0) * ctx.scale)));
         // Summed-area tables of r, g, b, luminance and luminance^2 for O(1) region stats.
@@ -676,7 +688,9 @@ public:
         })));
     }
 
-    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override { return gpu::sizedValue(in[0]); }
+    bool gpuSupported(const EvalContext&, const std::vector<Value>& in) const override {
+        return !anisotropic() && gpu::sizedValue(in[0]);
+    }
     void evaluateGpu(EvalContext& ctx, const std::vector<Value>& in, std::vector<Value>& out) override {
         const int r = std::max(1, int(std::round(paramF(0) * ctx.scale)));
         // Window sums of r, g, b, luminance and its square along rows, over the r + 1 pixels ending

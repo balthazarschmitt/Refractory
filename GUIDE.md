@@ -189,6 +189,10 @@ Some nodes are edited directly on the Result panel while they are selected:
 - **Linear Gradient:** drag the Start or End handle, or the middle one to move both.
 - **Brush Mask:** paint with the left mouse, Alt+paint to erase, and `[` / `]` to change the
   brush size. Turn on Auto Mask to keep strokes from spilling over edges onto other colours.
+- **Liquify:** paint to push, twirl, pinch or bloat the picture; `[` / `]` change the size.
+- **Distort and Stylize nodes with a centre** (Kaleidoscope, Warp, Glass's Sphere, Droste...):
+  drag the centre, and the radius ring where there is one. **Tile** shows its region as a box
+  (drag the middle to move it, the corner to resize) and **Slit-Scan** its slit as a line.
 - **Spot Removal:** click a blemish to add a spot (its source is picked automatically), press
   `/` for another source, or drag the source circle yourself (see Spot Removal under Filter).
 - **Mask Overlay (O):** a selected mask node is tinted red over the image, so you can see what it
@@ -1051,7 +1055,15 @@ Sizes are in full-resolution pixels.
 
 **Kuwahara**
 - An edge-preserving painterly filter that turns detail into flat brush-like patches. Size sets
-  the brush size.
+  the brush size: 3..8 looks like oil or watercolour, 15 and more turns abstract.
+- **Mode:**
+  - **Classic:** square windows, so strokes look blocky. Two passes at a small Size look more
+    painterly than one large one.
+  - **Anisotropic:** the windows stretch along the picture's edges (Kyprianidis' anisotropic
+    Kuwahara), so strokes follow hair, branches and contours. **Sharpness** sets how crisply it
+    picks between windows; **Alignment** how strongly they stretch (lower stretches more).
+- **Poster look:** Kuwahara, then **Posterize** (4..6 steps), then **Filter > Sobel** blended with
+  Multiply on top for ink outlines.
 
 **Pixelate**
 - Blocks of Size x Size pixels, each filled with its average colour.
@@ -1230,18 +1242,242 @@ otherwise.
 
 **Displace**
 - Pushes each pixel sideways by the X channel and up and down by the Y channel. 0.5 means no
-  movement, 0 moves fully one way and 1 the other, scaled by Strength X/Y in pixels.
-- **Uses:** feed it a Noise Texture for heat-haze or water ripples, or a Wave Texture for wobbles.
+  movement, 0 moves fully one way and 1 the other, scaled by Strength X/Y in pixels (negative
+  flips the direction). Pixels pulled in from past the edge repeat the edge, which streaks.
+- **A real 2D warp:** the same channel in X and Y moves every pixel along one diagonal. Use a
+  **Noise Texture**'s Color through **Split RGB**, R into X and G into Y.
+- **Recipes:**
+  - Glitch slices: an **Expression** `step(0.5, fract(v * 20))` into X, Strength X about 40.
+  - Blocky shift: **White Noise** with a large Grain Size into X.
+  - Shear: a **Gradient Texture** into X. Wobble: a **Wave Texture** into X.
+  - Shattered glass: **Voronoi Texture** Color through Split RGB into X and Y.
+  - Self-smear: the photo's own **Luminance** into X and Y, so bright areas drag over dark.
+  - Stepped offsets: **Posterize** the noise (about 6 steps) before Displace.
+  - Organic smears: two or three Displaces at a low Strength instead of one strong one.
+- Limit it to part of the image with a **Mix** after it and a mask in Factor.
 
 **Map UV**
-- Re-maps an image through a UV image: the UV image's red channel says which column (0..1) to
-  sample and green which row.
-- The output has the UV image's size. Advanced; mostly used with Expression or Gradient-built UV
-  images.
+- Re-maps an image through a UV image: for each output pixel, the UV image's red says which
+  column (0..1, left to right) of the Image to show and green which row (top to bottom). The
+  output has the UV image's size; places outside 0..1 are transparent.
+- Build UV images with **Image Expression**: R = `u`, G = `v` gives the image back unchanged, and
+  changing the formulas warps it:
+  - Tile 3x3: R = `fract(u*3)`, G = `fract(v*3)`.
+  - Mirror the left half onto the right: R = `0.5-abs(u-0.5)`, G = `v` (both: also G = `0.5-abs(v-0.5)`).
+  - Slit-scan (the middle column stretched across): R = `0.5`, G = `v`.
+  - Smear everything right of 60%: R = `min(u,0.6)`, G = `v`.
+  - Zoom into a region: R = `0.3+u*0.2`, G = `0.4+v*0.2`.
+  - Polar: R = `atan2(v-0.5,u-0.5)/(2*pi)+0.5`, G = `sqrt(pow(u-0.5,2)+pow(v-0.5,2))*2`.
+  - Wavy: R = `u+sin(v*40)*0.01`, G = `v`. With a Noise Texture in `in1`: R = `u+(in1-0.5)*0.05`.
+- Many of these have a ready-made node under Distort (Tile, Mirror, Slit-Scan, Polar Coordinates).
 
 **Corner Pin**
 - Pins the image's four corners to new positions (0..1 fractions), with true perspective. Use it
   to place an image onto a screen or sign, or to straighten a photographed document.
+
+### Distort
+
+Nodes that repeat, fold and warp the picture for graphic-design and trippy looks. Positions
+(Center X/Y, Region X/Y) are fractions of the image, 0..1 across and down. While one of these
+nodes is selected, drag its centre (and radius ring, where it has one) on the Result. Offsets,
+lengths and sizes are in full-resolution pixels, so the preview matches the export. Every
+setting can be keyframed in video projects.
+
+**Step and Repeat**
+- Copies of the image, or of the part a **Mask** selects, each one step further along: moved by
+  **Offset X/Y**, scaled by **Scale** and turned by **Rotation** about the centre. The steps
+  compound, so Scale 0.9 makes each copy 10% smaller than the one before.
+- **Copies:** how many. **Fade:** the last copy fades out by this much. **Blend:** how copies
+  combine (Over, Add, Screen, Multiply, Difference, Lighten, Darken).
+- **Order:** In Front stacks each copy on top of the one before; Behind puts them under the
+  original selection.
+- **Uses:** wire a **Select Subject** or **Brush Mask** into Mask to repeat a person across the
+  frame, like a long-exposure echo.
+
+**Echo**
+- Step and Repeat set up for tunnels and feedback trails: copies nest towards the centre (Scale
+  0.85, Rotation 6, In Front). Raise Scale above 1 with Blend > Screen for a video-feedback
+  look, or animate Rotation.
+
+**Tile**
+- Repeats one region (Region X/Y, Width, Height) across the whole image like a wallpaper. Drag
+  the region's box on the Result.
+- **Pattern:** Grid, Mirror (every other tile flipped, so edges meet seamlessly), Brick (rows
+  shifted half a tile) or Half Drop (columns shifted).
+- **Scale** sizes the tiles relative to the region, **Rotation** turns the whole lattice, and
+  **Offset X/Y** slides it (in tiles; keyframe it to scroll). **Gap** leaves transparent grout.
+
+**Droste**
+- The picture inside itself, again and again: the rectangle **Inner Size** across, around the
+  centre, holds the whole image, which holds it again...
+- **Zoom** (0..1, looping) flies into the next level: keyframe it from 0 to 1 for an endless
+  zoom. **Twist** turns the levels into a spiral, **Rotation** turns each level.
+
+**Kaleidoscope**
+- **Segments** mirrored wedges around the centre, all showing the wedge at **Source Angle**.
+  **Rotation** turns the pattern and **Zoom** scales it. Move the centre on the Result to pick
+  which part of the photo is reflected.
+
+**Mirror**
+- Reflects one side of a line through the centre onto the other. **Angle** turns the line (0 is
+  vertical), **Flip** keeps the other side. **Axes: Two** folds across a second, perpendicular
+  line too, so one quarter fills the image.
+
+**Warp**
+- Photoshop's distort filters around the centre, within **Radius** (a fraction of the long edge):
+  - **Twirl:** turns the middle (Amount 1 is a full turn; negative turns the other way).
+  - **Pinch:** squeezes the middle in; negative Amount bulges it out.
+  - **Ripple:** rings travelling out from the centre, **Wavelength** pixels apart.
+  - **Wave:** wobbles the whole image in both directions.
+- **Phase** moves ripples and waves (keyframe it to animate). Connect a channel to Amount to vary
+  it across the image.
+
+**Liquify**
+- Photoshop's Liquify: paint on the Result to warp the picture. **Tool:** Push drags the picture
+  along with the brush; Twirl Clockwise / Counterclockwise, Pinch and Bloat work while you hold
+  the brush still. `[` and `]` change the **Size**; **Strength** is how much each dab does.
+- **Amount** scales every stroke at once (0 turns them off): keyframe it to animate a warp.
+- Strokes are saved with the node; the Inspector's Remove Last and Clear Strokes undo them, as
+  does Ctrl+Z.
+
+**Polar Coordinates**
+- **Rectangular to Polar** bends the picture into a disc, its top row at the centre and its sides
+  meeting at a seam (Photoshop's filter). **Polar to Rectangular** unrolls a disc into a strip.
+  **Repeat** wraps the picture around more than once, **Rotation** turns it.
+- **Uses:** tiny planets from panoramas; a horizon becomes a circle.
+
+**Curve Stretch**
+- Remaps positions through curves: the **Horizontal** curve says which column (0..1) each column
+  shows and the **Vertical** curve which row. Where a curve is flat the picture stretches (a flat
+  section repeats one column); where it is steep it squeezes. **Axis** picks which curves apply.
+
+**Glass**
+- Looking through textured glass:
+  - **Reeded:** fluted strips, each showing a squeezed slice of what is behind it (the popular
+    reeded-glass poster look). **Size** is the width of a flute, **Angle** turns them.
+  - **Blocks:** glass bricks, reeded both ways.
+  - **Waves:** rippled glass.
+  - **Sphere:** a lens ball at the centre, **Radius** across, which magnifies what is behind it.
+- **Refraction** is how strongly the glass bends the picture, **Dispersion** splits the colours
+  at the edges, **Frost** scatters it like frosted glass, **Highlight** adds shading and shine.
+
+**Slit-Scan**
+- One column (Horizontal) or row (Vertical) of pixels at **Position** stretched across the image,
+  as a slit-scan camera smears what passes its slit. **Side** picks which side is smeared
+  (After: right or below). Drag the slit on the Result.
+- **Wobble** moves the slit along its length (Wobble Scale: how many waves) for wavy streaks;
+  **Fade** blends the streaks back into the picture towards the edge.
+
+**Mosaic**
+- Cuts the picture into cells (Voronoi shards, Triangles, Hexagons or Squares, **Cell Size**
+  pixels) and nudges each one at random by up to **Offset** (in cells), **Rotation** (degrees) and
+  **Scale**. **Gap** draws grout of **Gap Color** (or transparent) between them; **Flat** fills
+  each cell with one colour, like stained glass. **Seed** shuffles the randomness.
+
+**Scramble**
+- Cuts the image into a **Columns** x **Rows** grid and moves an **Amount** of the tiles:
+  **Shuffle** swaps them around, **Rotate** turns them, **Flip** mirrors them, **All** does all
+  three. **Seed** picks which.
+
+### Stylize
+
+Smears, glitches and print looks. Thresholds, sorting and print screens work on brightness as
+it looks (display-encoded values), in scene-linear projects too.
+
+**Pixel Sort**
+- Kim Asendorf's pixel sorting: along each row (Right, Left) or column (Down, Up), runs of pixels
+  whose **Sort By** value (Luminance, Hue, Saturation, Red, Green or Blue) lies between **Low** and
+  **High** are sorted, which melts them into streaks. **Invert Range** sorts the pixels outside
+  the range instead.
+- A **Mask** limits sorting to where it is white (sort only the sky, or only the subject).
+- **Max Length** cuts runs into pieces at most that long (0: no limit), and **Breaks** cuts them at
+  random, for ragged streaks.
+
+**Smear**
+- Drips and streaks along **Angle** (0 right, 90 up, -90 down): pixels past **Threshold** leave a
+  trail up to **Length** pixels long. **Fade** makes the trails thin out towards their end.
+  - **Lighten:** bright colours run over darker ones (light leaks, melting highlights).
+  - **Darken:** dark colours run over lighter ones (ink drips).
+  - **Smear:** the colour of pixels past the threshold is dragged over everything else.
+- A **Mask** limits where trails start.
+
+**Mask Smear**
+- Drags the part of the picture a **Mask** selects along **Angle**: **Stretch** pulls its edge out
+  into a solid trail **Length** pixels long; **Echo** leaves copies every **Spacing** pixels.
+  **Fade** fades the trail out, and **Original on Top** keeps the selection itself crisp.
+- **Uses:** a subject (Select Subject) streaking out of frame, motion trails.
+
+**Flow Smear**
+- Streaks that follow the picture's own edges and contours (line integral convolution), like
+  brushed paint, wind or water. **Length** is the streaks' length, **Smoothness** how far the
+  direction is averaged (higher follows bigger shapes). **Mode:** Average blurs along the flow;
+  Lighten and Darken keep the brightest or darkest colour along it.
+- Connect a channel to **Flow** to set the direction yourself (0..1 is a full turn), for example a
+  Noise Texture for swirls.
+
+**RGB Split**
+- Pulls the red and blue channels apart: sideways along **Angle** (Offset), or outwards from the
+  centre like a cheap lens (Radial). **Amount** is the shift in pixels.
+
+**Scanline Glitch**
+- Bands of rows shoved sideways, as a broken video signal tears: **Density** of the bands (each
+  **Line Height** pixels tall) move by up to **Amount** pixels. **Smoothness** adds a slow wave over
+  all rows; **Color Split** pulls red and blue apart in the moved bands; **Wrap** brings pixels
+  pushed off one side back on the other.
+
+**Block Glitch**
+- Rectangles copied from elsewhere in the picture, as a corrupted file decodes. **Block Size**
+  and **Aspect** (wider than tall above 1) shape them, **Amount** is the share of blocks that
+  glitch and **Max Offset** how far they come from. **Channel Glitch** swaps, drops or inverts the
+  channels of some blocks; **Layers** adds grids of smaller blocks on top.
+
+**JPEG Glitch**
+- Crushed JPEG compression: the picture goes through the DCT of **Block Size** pixel blocks with
+  **Quality**'s quantization (1 is the worst), with half-resolution colour when **Chroma
+  Subsampling** is on. **Mosh** drags blocks down from the ones above, as a datamoshed frame
+  smears.
+
+**Halftone**
+- A print screen of **Cell Size** pixel cells at **Angle**, in **Mono** (one **Ink** on **Paper**),
+  **CMYK** (the four process inks at their own screen angles) or **RGB** (coloured light on black).
+- **Shape:** Dot, Line, Square or Diamond. **Dot Scale** grows or shrinks the spots and
+  **Softness** blurs their edges.
+
+**Dither**
+- Few colours, with in-between tones made of patterns. **Method:** ordered **Bayer** patterns
+  (2x2, 4x4, 8x8), error diffusion (**Floyd-Steinberg**, **Atkinson**, the original Macintosh
+  look) or **Random** noise.
+- **Palette:** Black and White, Two Colors (**Dark** and **Light**), Grayscale or RGB with
+  **Levels** steps per channel. **Pixel Size** makes the pixels chunky; **Strength** is how much
+  pattern the in-between tones get.
+
+**Gradient Map**
+- Recolours the picture by its brightness through a gradient, like Photoshop's Gradient Map.
+  **Preset:** Thermal, Infrared, Acid, Vaporwave, Duotone Blue, Duotone Red, Sepia, Neon, Sunset,
+  Ocean, Noir, or **Custom** (your own **Ramp**). **Reverse** flips the gradient; **Factor** blends
+  with the original.
+
+**Risograph**
+- A risograph print: the picture separated into two (or, with **Third Ink**, three) spot inks,
+  each printed slightly out of register (**Misregistration** pixels) with grainy, uneven coverage
+  (**Grain**, **Grain Size**) on **Paper**. **Dot Size** prints through a halftone screen instead of
+  solid ink. **Seed** changes the misregistration and grain.
+
+**Contour Lines**
+- Lines of equal brightness, like the contours of a map: **Levels** lines from black to white,
+  **Line Width** pixels wide, after **Smoothing** the picture. Connect a channel to **Height** to
+  contour it instead (a Noise Texture makes a fake topographic map).
+- **Mode:** Over Image, Lines Only (on **Background**), or Topo (rainbow lines over the darkened
+  picture). The **Lines** output is the lines as a mask.
+
+**ASCII**
+- The picture redrawn as text: each cell (**Cell Size** pixels tall) becomes the character whose
+  density matches its brightness. **Characters:** Standard, Detailed (70 characters), Blocks
+  (shade blocks), Binary (random 0 and 1, as bright as the picture) or **Custom** (your own,
+  darkest first).
+- **Color Mode:** Mono (Text Color on Background), Colored Text (each character in its cell's
+  colour) or Colored Cells (the cells filled with the picture's colour). **Invert** swaps dark
+  and light; **Contrast** above 1 darkens the mid-tones.
 
 ### Matte
 
@@ -1426,14 +1662,24 @@ Coordinates are relative to the image, so textures look the same in the preview 
   - **Detail:** the number of layers of finer noise.
   - **Roughness:** how strong the fine layers are.
   - **Lacunarity:** the size jump between layers.
-  - **Distortion:** warps the noise with itself.
-  - **Seed:** a different pattern.
+  - **Distortion:** warps the noise with itself: 1..3 gives marbled, psychedelic swirls.
+  - **Seed:** a different pattern (it jumps; W moves smoothly).
+  - **W:** evolves the pattern smoothly, as Blender's 4D noise does. Each whole step of W comes
+    back to the same pattern, so keyframing W from 0 to 1 makes a seamless loop.
+  - **Type:** fBm (smooth clouds), Ridged (sharp crests, like mountain ridges or lightning) or
+    Turbulence (billowy, with creases).
 - Outputs Fac (grayscale) and Color (three independent noises as RGB).
+- **Vector:** wire an image whose red and green are positions (0..1 across and down, as Map UV
+  takes) to draw the noise there instead: another noise's Color makes the noise warp itself.
+  Voronoi and Wave Texture have the same input.
+- **Uses:** through **Color Ramp** for instant psychedelic colouring, through **Threshold** for
+  blobby masks, into **Displace** for liquid warps.
 
 **Voronoi Texture**
 - A cell pattern. Distance is the distance to the nearest cell centre (dark at the centres); Color
   is a random colour per cell.
-- Randomness at 0 gives a regular grid.
+- Randomness at 0 gives a regular grid. **W** moves the cells' centres in small circles (a whole
+  step returns them), for cells that wobble when animated.
 - **Uses:** stained glass, cracked earth, and cell-based glitch masks.
 
 **Gradient Texture**
@@ -1929,8 +2175,8 @@ This is the Blender compositor way of splitting a matte area off, editing it and
 
 ### Thermal Camera
 
-**Luminance** into a **Color Ramp** with stops going black, then purple, red, orange, yellow and
-white.
+**Gradient Map** with the Thermal preset. By hand: **Luminance** into a **Color Ramp** with stops
+going black, then purple, red, orange, yellow and white.
 
 ### VHS / Analog Video
 
@@ -1942,13 +2188,35 @@ white.
 
 ### Chromatic Aberration / RGB Split Glitch
 
-**Split RGB**, then **Transform** the R channel a few pixels left and the B channel right (convert
+**RGB Split** (Stylize) does it in one node. By hand: **Split RGB**, then **Transform** the R channel a few pixels left and the B channel right (convert
 each to an image first by connecting it to the Transform), then **Combine RGB**. Or simply use
 **Lens Distortion** with Dispersion.
 
 ### Heat Haze / Liquid Warp
 
-**Noise Texture** Fac into both **Displace** X and Y, with Strength 5..20 pixels.
+**Noise Texture** Color into **Split RGB**, then R into **Displace** X and G into Y, with Strength
+5..20 pixels. Animate the noise's **W** for moving haze.
+
+### Infinite Tunnel
+
+**Echo** with Scale 0.85 and Rotation 6 (its defaults). For a zoom that never ends, use **Droste**
+and keyframe Zoom from 0 to 1.
+
+### Melting Highlights
+
+**Smear** (Lighten, Angle -90, Threshold 0.7) for drips running down from the bright areas, or
+**Pixel Sort** (Down, Low 0.5) for glitchier streaks. Put a **Select Subject** into Mask to melt only
+the subject.
+
+### Reeded Glass Poster
+
+**Glass** (Reeded, Size 30..60, Refraction 1..2, a little Dispersion) over a bold colourful photo,
+then **Grain** at a low amount.
+
+### Risograph Zine
+
+**Risograph** with two inks (pink and blue), Misregistration 3..6 and Grain 0.4. For a screened
+look set Dot Size to 6..10.
 
 ### Green Screen
 

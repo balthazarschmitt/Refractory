@@ -55,4 +55,5 @@ void registerRemoveNodes(NodeRegistry& r);      // filter/Remove.cpp: content-aw
 void registerTransformNodes(NodeRegistry& r);
 void registerMatteNodes(NodeRegistry& r);
 void registerTextureNodes(NodeRegistry& r);
+void registerCreativeNodes(NodeRegistry& r);  // creative/: the Distort and Stylize menus
 void registerUtilityNodes(NodeRegistry& r);

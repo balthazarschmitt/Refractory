@@ -157,6 +157,11 @@ std::map<std::string, std::string> nodeHashes(bool linear) {
         if (inf->hidden || skipped(type) || inf->outputs.empty()) continue;
         // default, pushed, and pushed with each option of each enum.
         std::vector<std::pair<std::string, std::pair<int, int>>> variants = {{"default", {-1, -1}}, {"pushed", {-1, -1}}};
+        // Textures' Vector input (custom coordinates) is optional: the other variants leave it
+        // unwired, so their hashes keep guarding the textures' own coordinates.
+        bool hasVector = false;
+        for (const PinDesc& p : inf->inputs) hasVector |= p.name == "Vector";
+        if (hasVector) variants.push_back({"vector", {-1, -1}});
         for (int i = 0; i < int(inf->params.size()); ++i)
             if (inf->params[i].kind == ParamKind::Enum)
                 for (int o = 0; o < int(inf->params[i].options.size()); ++o)
@@ -171,6 +176,7 @@ std::map<std::string, std::string> nodeHashes(bool linear) {
             if (vname != "default") push(n);
             if (en.first >= 0) n->params[size_t(en.first)] = en.second;
             for (int i = 0; i < int(inf->inputs.size()); ++i) {
+                if (inf->inputs[i].name == "Vector" && vname != "vector") continue;
                 PinType t = inf->inputs[i].type;
                 if (t == PinType::Image) g.connect(src->id, 0, n->id, i);
                 else if (t == PinType::Channel) g.connect(split->id, 1, n->id, i);

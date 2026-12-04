@@ -34,6 +34,7 @@ void registerAllNodes() {
     registerTransformNodes(r);
     registerMatteNodes(r);
     registerTextureNodes(r);
+    registerCreativeNodes(r);
     registerUtilityNodes(r);
     registerGroupNodes(r);
 }

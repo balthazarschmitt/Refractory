@@ -128,7 +128,11 @@ src/graph     Node (params, flags, region policy), Graph (links, frames, JSON), 
 src/nodes     one file per family: io, color, math (Mix), converter (+Expression), filter, transform,
               matte, texture, utility, group; filter/Denoise (a-trous wavelets); filter/SpotRemoval
               (spots edited by ViewerOverlay); color/AutoTone (solves Basic's tone sliders by
-              running Basic); ImageOps (sampling, box blur, distance transform)
+              running Basic); ImageOps (sampling, box blur, distance transform);
+              creative/ (the Distort and Stylize menus: Creative.h has edge-mode sampling, blend
+              modes, encoded values for thresholds, `sweep` for O(N) directional smears and
+              `flowField` (structure tensor); Liquify's strokes are edited by ViewerOverlay, and
+              nodes with Center X/Y params get a draggable centre there automatically)
 src/io        image load (stb; PngDecode with zlib-ng and JpegDecode, a parallel copy of stb's
               JPEG decoder, both bit-identical to stb), ImageWrite (PNG/JPEG/TIFF/EXR, ICC, parallel zlib-ng and JPEG strips; Tiff.h IFD writer),
               RawDecode (LibRaw), Exif (orientation, export EXIF), Icc (embedded input profiles), Export (Lanczos resize), ImageCache (proxies

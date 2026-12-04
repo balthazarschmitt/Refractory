@@ -43,6 +43,14 @@ const std::vector<Menu> kLayout = {
      {"xform.transform", "xform.pan_zoom", "xform.flip", "xform.rotate90", "xform.crop", "xform.border", "xform.watermark", "",              //
       "xform.lens_distortion", "xform.lens_correction", "xform.lens_profile", "xform.perspective", "",  //
       "xform.displace", "xform.map_uv", "xform.corner_pin"}},
+    {"Distort",
+     {"distort.step_repeat", "distort.echo", "distort.tile", "distort.droste", "distort.kaleidoscope", "distort.mirror", "",  //
+      "distort.warp", "distort.liquify", "distort.polar", "distort.curve_stretch", "distort.glass", "",                    //
+      "distort.slit_scan", "distort.mosaic", "distort.scramble"}},
+    {"Stylize",
+     {"stylize.pixel_sort", "stylize.smear", "stylize.mask_smear", "stylize.flow_smear", "",                         //
+      "stylize.rgb_split", "stylize.scanline_glitch", "stylize.block_glitch", "stylize.jpeg_glitch", "",               //
+      "stylize.halftone", "stylize.dither", "stylize.risograph", "stylize.gradient_map", "stylize.contour", "stylize.ascii"}},
     {"Texture", {"tex.noise", "tex.voronoi", "tex.gradient", "tex.wave", "tex.checker", "tex.white_noise"}},
     {"Converter",
      {"conv.math", "conv.map_range", "conv.clamp", "conv.threshold", "conv.normalize", "conv.float_curve", "",  //

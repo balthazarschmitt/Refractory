@@ -6,6 +6,25 @@ features and patch versions fix bugs. Each release is tagged `vX.Y.Z` in git.
 ## Unreleased
 
 ### Added
+- **Creative effects:** two new Add menus for graphic-design and trippy looks.
+  - **Distort:** Step and Repeat (copies of the image or a masked area, each moved, scaled and
+    turned further), Echo (nested copies for tunnels and feedback), Tile (one region as a
+    wallpaper: Grid, Mirror, Brick, Half Drop), Droste (the picture inside itself, with a looping
+    Zoom), Kaleidoscope, Mirror, Warp (Twirl, Pinch, Ripple, Wave), Liquify (Push, Twirl, Pinch and
+    Bloat brushes painted on the Result), Polar Coordinates, Curve Stretch, Glass (Reeded, Blocks,
+    Waves, Sphere), Slit-Scan, Mosaic (Voronoi, Triangles, Hexagons, Squares) and Scramble.
+  - **Stylize:** Pixel Sort, Smear (drips that keep the lighter or darker colour), Mask Smear
+    (a selection stretched or echoed into a trail), Flow Smear (streaks along the picture's
+    edges), RGB Split, Scanline Glitch, Block Glitch, JPEG Glitch (DCT crush and datamosh),
+    Halftone (Mono, CMYK, RGB), Dither (Bayer, Floyd-Steinberg, Atkinson, Random), Risograph,
+    Gradient Map (with Thermal, Acid, Vaporwave and other presets), Contour Lines and ASCII.
+  - On-image handles: the centre (and radius) of Kaleidoscope, Warp, Droste, Glass and others,
+    Tile's region and Slit-Scan's slit can be dragged on the Result.
+  - **Kuwahara** gains an **Anisotropic** mode whose strokes follow the picture's edges.
+  - **Noise Texture** gains **W** (smoothly evolves the pattern, looping at whole numbers) and
+    **Type** (fBm, Ridged, Turbulence); Voronoi Texture gains W. Noise, Voronoi and Wave take a
+    **Vector** input (positions as Map UV takes them), so textures can warp each other.
+  - The guide's Displace, Map UV, Kuwahara and Noise entries have recipes.
 - **Rotate 90** (Transform): turns the picture 90° clockwise, 180° or 90° counter-clockwise by
   moving pixels exactly (a quarter turn swaps width and height), for stills and video, such as
   portrait phone clips. Clips tagged with a rotation are already read upright.

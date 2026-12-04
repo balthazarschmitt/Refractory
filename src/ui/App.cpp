@@ -47,6 +47,7 @@
 #include "ui/Keying.h"
 #include "ui/GuideWindow.h"
 #include "nodes/color/AutoTone.h"
+#include "nodes/creative/Liquify.h"
 #include "nodes/filter/SpotRemoval.h"
 #include "ui/Icons.h"
 #include "ui/Inspector.h"
@@ -1586,7 +1587,9 @@ void App::drawResultToolbar(Node* ov, ImVec2 viewMin, ImVec2 viewMax, const char
                 : ov->info().type == panzoom::kType ? "Drag to move the picture, Ctrl+wheel to zoom"
                 : dynamic_cast<BrushMaskNode*>(ov) ? "Paint to add, Alt+paint to erase, [ ] brush size"
                 : dynamic_cast<SpotRemovalNode*>(ov) ? "Click to add a spot, drag to move, Alt+click removes, [ ] size"
-                                                   : "Drag the handles to shape the mask";
+                : dynamic_cast<LiquifyNode*>(ov)     ? "Paint to warp with the Tool, [ ] brush size"
+                : !NodeOverlay::isMask(*ov)          ? "Drag the handles to place the effect"
+                                                     : "Drag the handles to shape the mask";
 }
 
 void App::applyAutoTone(int nodeId) {

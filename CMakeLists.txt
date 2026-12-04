@@ -400,6 +400,13 @@ add_library(refractory_core STATIC
     src/ml/Models.cpp
     src/ml/Onnx.cpp
     src/nodes/texture/TextureNodes.cpp
+    src/nodes/creative/Register.cpp
+    src/nodes/creative/RepeatNodes.cpp
+    src/nodes/creative/WarpNodes.cpp
+    src/nodes/creative/Liquify.cpp
+    src/nodes/creative/SmearNodes.cpp
+    src/nodes/creative/GlitchNodes.cpp
+    src/nodes/creative/PrintNodes.cpp
     src/nodes/utility/UtilityNodes.cpp)
 target_include_directories(refractory_core PUBLIC src)
 # ONNX Runtime's C API header (MIT): the runtime itself is loaded at run time (src/ml/Onnx.cpp).
@@ -497,7 +504,7 @@ if(REFRACTORY_BUILD_TESTS)
     FetchContent_MakeAvailable(doctest)
 
     enable_testing()
-    add_executable(refractory_tests tests/test_main.cpp tests/test_core.cpp tests/test_nodes.cpp tests/test_groups.cpp tests/test_nodes2.cpp tests/test_version.cpp tests/test_guide.cpp tests/test_layout.cpp tests/test_export.cpp tests/test_develop.cpp tests/test_ir_tools.cpp tests/test_expression_vm.cpp tests/test_parallel.cpp tests/test_colorpipe.cpp tests/test_develop_linear.cpp tests/test_raw_exif.cpp tests/test_image_write.cpp tests/test_roi.cpp tests/test_icc.cpp tests/test_gpu.cpp tests/test_denoise.cpp tests/test_masks.cpp tests/test_library.cpp tests/test_prefs.cpp tests/test_fuzz.cpp tests/test_jpeg_decode.cpp
+    add_executable(refractory_tests tests/test_main.cpp tests/test_core.cpp tests/test_nodes.cpp tests/test_groups.cpp tests/test_nodes2.cpp tests/test_version.cpp tests/test_guide.cpp tests/test_layout.cpp tests/test_export.cpp tests/test_develop.cpp tests/test_ir_tools.cpp tests/test_expression_vm.cpp tests/test_parallel.cpp tests/test_colorpipe.cpp tests/test_develop_linear.cpp tests/test_raw_exif.cpp tests/test_image_write.cpp tests/test_roi.cpp tests/test_icc.cpp tests/test_gpu.cpp tests/test_denoise.cpp tests/test_masks.cpp tests/test_library.cpp tests/test_prefs.cpp tests/test_fuzz.cpp tests/test_creative.cpp tests/test_jpeg_decode.cpp
     tests/test_png_decode.cpp tests/test_decode_fuzz.cpp tests/test_node_menu.cpp tests/test_retouch.cpp tests/test_presets.cpp tests/test_automask.cpp tests/test_grain.cpp tests/test_golden.cpp tests/test_tiff_exr.cpp tests/test_perspective.cpp tests/test_lens_profile.cpp tests/test_compose.cpp tests/test_develop_tools.cpp tests/test_webp.cpp tests/test_codecs.cpp tests/test_history.cpp tests/test_photomerge.cpp tests/test_library_meta.cpp tests/test_animation.cpp tests/test_video.cpp src/ui/Theme.cpp)
     target_include_directories(refractory_tests PRIVATE ${doctest_SOURCE_DIR})
     # Tests that load the shipped example projects find them here.

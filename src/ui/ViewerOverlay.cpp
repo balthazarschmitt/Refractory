@@ -8,6 +8,7 @@
 
 #include <imgui.h>
 
+#include "nodes/creative/Liquify.h"
 #include "nodes/filter/SpotRemoval.h"
 #include "nodes/matte/MatteNodes.h"
 #include "nodes/transform/TransformNodes.h"
@@ -23,6 +24,25 @@ const std::string kBox = "matte.box_mask";
 const std::string kEllipse = "matte.ellipse_mask";
 
 float dist(const ImVec2& a, const ImVec2& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+int paramIndex(const Node& n, const char* name) {
+    const auto& ps = n.info().params;
+    for (size_t i = 0; i < ps.size(); ++i)
+        if (ps[i].name == name) return int(i);
+    return -1;
+}
+
+// On-image handles of the creative nodes: a centre (Center X / Y, with the Radius ring where
+// there is one), Tile's region, Slit-Scan's slit.
+enum HandleKind { NoHandles = 0, CenterHandle, RegionHandle, SlitHandle };
+HandleKind handleKind(const Node& n) {
+    const std::string& t = n.info().type;
+    if (t == "distort.tile") return RegionHandle;
+    if (t == "distort.slit_scan") return SlitHandle;
+    const std::string& c = n.info().category;
+    if ((c == "Distort" || c == "Stylize") && paramIndex(n, "Center X") >= 0 && paramIndex(n, "Center Y") >= 0) return CenterHandle;
+    return NoHandles;
+}
 
 void drawHandle(ImDrawList* dl, const ImVec2& p, bool hot, bool square = false) {
     const float r = hot ? 6.0f : 5.0f;
@@ -200,7 +220,7 @@ const char* NodeOverlay::cropGuideName(int g) {
 bool NodeOverlay::supports(const Node& n) {
     const std::string& t = n.info().type;
     return t == crop::kType || t == perspective::kType || t == panzoom::kType || isMask(n) ||
-           dynamic_cast<const SpotRemovalNode*>(&n);
+           dynamic_cast<const SpotRemovalNode*>(&n) || dynamic_cast<const LiquifyNode*>(&n) || handleKind(n) != NoHandles;
 }
 
 bool NodeOverlay::wantsCtrlWheel() const { return node_ && node_->info().type == panzoom::kType; }
@@ -231,6 +251,8 @@ bool NodeOverlay::update(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool 
     if (t == kRadial || t == kBox || t == kEllipse) return updateShape(dl, a, b, hovered, active);
     if (dynamic_cast<BrushMaskNode*>(node_)) return updateBrush(dl, a, b, hovered, active);
     if (dynamic_cast<SpotRemovalNode*>(node_)) return updateSpots(dl, a, b, hovered, active);
+    if (dynamic_cast<LiquifyNode*>(node_)) return updateLiquify(dl, a, b, hovered, active);
+    if (handleKind(*node_) != NoHandles) return updateHandles(dl, a, b, hovered, active);
     return false;
 }
 
@@ -524,6 +546,115 @@ bool NodeOverlay::updateBrush(ImDrawList* dl, const ImVec2& a, const ImVec2& b, 
     }
     if (drag_ >= 0 && active && brush->extendStroke(mu, mv, std::max(1, int(W)), std::max(1, int(H)))) changed_ = true;
     return hovered || drag_ >= 0;
+}
+
+// ---------------------------------------------------------------- liquify
+
+bool NodeOverlay::updateLiquify(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active) {
+    auto* lq = static_cast<LiquifyNode*>(node_);
+    const float W = b.x - a.x, H = b.y - a.y;
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 m = io.MousePos;
+    const float mu = (m.x - a.x) / W, mv = (m.y - a.y) / H;
+    if (hovered) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) setParam(LiquifyNode::Size, lq->paramF(LiquifyNode::Size) / 1.25f);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) setParam(LiquifyNode::Size, lq->paramF(LiquifyNode::Size) * 1.25f);
+        const float r = lq->paramF(LiquifyNode::Size) * std::max(W, H);
+        dl->AddCircle(m, r, IM_COL32(0, 0, 0, 150), 0, 3.0f);
+        dl->AddCircle(m, r, IM_COL32(255, 255, 255, 230), 0, 1.5f);
+        dl->AddCircle(m, 2.0f, IM_COL32(255, 255, 255, 230));
+        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            lq->beginStroke(mu, mv);
+            lastDab_ = ImGui::GetTime();
+            drag_ = 0;
+            changed_ = true;
+        }
+    }
+    if (drag_ >= 0 && active && !lq->strokes.empty()) {
+        // Twirl, pinch and bloat keep working while the brush is held still, about 30 dabs a second.
+        const bool still = lq->strokes.back().tool != LiquifyNode::Push && ImGui::GetTime() - lastDab_ > 1.0 / 30;
+        if (lq->extendStroke(mu, mv, std::max(1, int(W)), std::max(1, int(H)), still)) {
+            lastDab_ = ImGui::GetTime();
+            changed_ = true;
+        }
+    }
+    return hovered || drag_ >= 0;
+}
+
+// ---------------------------------------------------------------- creative handles
+
+bool NodeOverlay::updateHandles(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active) {
+    const float W = b.x - a.x, H = b.y - a.y;
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    const float mu = (m.x - a.x) / W, mv = (m.y - a.y) / H;
+    const HandleKind kind = handleKind(*node_);
+    auto at = [&](float u, float v) { return ImVec2(a.x + u * W, a.y + v * H); };
+    const ImU32 white = IM_COL32(255, 255, 255, 235);
+    int hot = drag_;
+
+    if (kind == SlitHandle) {
+        // Params: 0 Direction (Horizontal stretches a column), 1 Position.
+        const bool vert = node_->paramI(0) == 1;
+        const float p = node_->paramF(1);
+        const ImVec2 p0 = vert ? at(0, p) : at(p, 0), p1 = vert ? at(1, p) : at(p, 1);
+        if (hot < 0 && hovered && std::fabs(vert ? m.y - p0.y : m.x - p0.x) < kHit) hot = 0;
+        outlinedLine(dl, p0, p1, hot == 0 ? IM_COL32(255, 200, 80, 255) : white, 2.0f);
+        if (hot == 0) ImGui::SetMouseCursor(vert ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_ResizeEW);
+        if (hovered && hot == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) drag_ = 0;
+        if (drag_ == 0 && active) setParam(1, vert ? mv : mu);
+        return hot >= 0;
+    }
+
+    if (kind == RegionHandle) {
+        // Params: 0 Region X, 1 Region Y, 2 Region Width, 3 Region Height.
+        const float x = node_->paramF(0), y = node_->paramF(1), rw = node_->paramF(2), rh = node_->paramF(3);
+        const ImVec2 lo = at(x - rw * 0.5f, y - rh * 0.5f), hi = at(x + rw * 0.5f, y + rh * 0.5f);
+        const ImVec2 pts[4] = {lo, ImVec2(hi.x, lo.y), hi, ImVec2(lo.x, hi.y)};
+        outlinedPoly(dl, pts, 4, white);
+        const ImVec2 hp[2] = {at(x, y), hi};
+        if (hot < 0 && hovered)
+            for (int i = 1; i >= 0 && hot < 0; --i)
+                if (dist(hp[i], m) < kHit) hot = i;
+        for (int i = 0; i < 2; ++i) drawHandle(dl, hp[i], hot == i, i == 1);
+        if (hot >= 0) ImGui::SetMouseCursor(hot == 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_ResizeNWSE);
+        if (hovered && hot >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            drag_ = hot;
+            grabX_ = mu - x, grabY_ = mv - y;
+        }
+        if (drag_ < 0 || !active) return hot >= 0;
+        if (drag_ == 0) setParam(0, mu - grabX_), setParam(1, mv - grabY_);
+        else setParam(2, 2 * std::fabs(mu - x)), setParam(3, 2 * std::fabs(mv - y));
+        return true;
+    }
+
+    // A centre, and a radius ring when the node has a visible Radius (a fraction of the long edge).
+    const int ix = paramIndex(*node_, "Center X"), iy = paramIndex(*node_, "Center Y");
+    if (!node_->paramVisible(ix)) return false;
+    const int ir = paramIndex(*node_, "Radius");
+    const bool ring = ir >= 0 && node_->paramVisible(ir);
+    const ImVec2 c = at(node_->paramF(ix), node_->paramF(iy));
+    const float r = ring ? node_->paramF(ir) * std::max(W, H) : 0.0f;
+    if (hot < 0 && hovered) {
+        if (dist(c, m) < kHit) hot = 0;
+        else if (ring && std::fabs(dist(c, m) - r) < kHit * 0.6f) hot = 1;
+    }
+    if (ring) {
+        dl->AddCircle(c, r, IM_COL32(0, 0, 0, 150), 0, 3.5f);
+        dl->AddCircle(c, r, hot == 1 ? IM_COL32(255, 200, 80, 255) : white, 0, 1.5f);
+    }
+    outlinedLine(dl, ImVec2(c.x - 12, c.y), ImVec2(c.x + 12, c.y), white);
+    outlinedLine(dl, ImVec2(c.x, c.y - 12), ImVec2(c.x, c.y + 12), white);
+    drawHandle(dl, c, hot == 0);
+    if (hot >= 0) ImGui::SetMouseCursor(hot == 0 ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+    if (hovered && hot >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        drag_ = hot;
+        grabX_ = mu - node_->paramF(ix), grabY_ = mv - node_->paramF(iy);
+    }
+    if (drag_ < 0 || !active) return hot >= 0;
+    if (drag_ == 0) setParam(ix, mu - grabX_), setParam(iy, mv - grabY_);
+    else setParam(ir, dist(c, m) / std::max(W, H));
+    return true;
 }
 
 // ---------------------------------------------------------------- spot removal

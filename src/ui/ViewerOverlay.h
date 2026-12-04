@@ -15,6 +15,9 @@ class Node;
 //  - Linear Gradient: Start/End lines, drag either end or the middle.
 //  - Radial Gradient / Box Mask / Ellipse Mask: outline with centre, size and rotation handles.
 //  - Brush Mask: paint with the left mouse, Alt+drag erases, [ and ] change the size.
+//  - Liquify: paint with the left mouse to push, twirl, pinch or bloat; [ and ] change the size.
+//  - Distort and Stylize nodes with a centre (Kaleidoscope, Warp...): drag the centre, and the
+//    radius ring where there is one; Tile's region box; Slit-Scan's slit.
 //  - Spot Removal: click to add a spot, drag a spot or its source to move it, drag its edge to
 //    resize; Alt+click or Delete removes one, [ and ] change the size.
 // With a mask texture set, the mask is tinted over the image (Lightroom's mask overlay).
@@ -57,6 +60,8 @@ private:
     bool updateSpots(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active);
     bool updatePerspective(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active);
     bool updatePanZoom(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active);
+    bool updateLiquify(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active);
+    bool updateHandles(ImDrawList* dl, const ImVec2& a, const ImVec2& b, bool hovered, bool active);
     void setParam(int i, float v);
 
     Node* node_ = nullptr;
@@ -70,6 +75,7 @@ private:
     std::array<double, 9> toShown_{}, toInput_{};
     bool creating_ = false;  // the guide being dragged was just drawn
     bool spotClick_ = false;  // a spot was just added and its source not dragged (yet)
+    double lastDab_ = 0;      // Liquify: when the held brush last added a dab
 };
 
 // A composition guide of one's own (Preferences > Viewer): columns x rows across the image, with

@@ -550,8 +550,10 @@ TEST_CASE("GPU filters and transforms match the CPU with params moved") {
                 else if (k == ParamKind::Enum) n->params[size_t(i)] = int(v);
                 else n->params[size_t(i)] = v;
             }
-            // The first pin takes the source (a channel for mask nodes).
-            if (inf.inputs.empty()) {
+            // The first pin takes the source (a channel for mask nodes); textures' optional
+            // Vector stays unwired (with one, they run on the CPU).
+            const bool texture = !inf.inputs.empty() && inf.inputs[0].name == "Vector";
+            if (inf.inputs.empty() || texture) {
             } else if (inf.inputs[0].type == PinType::Image) {
                 g.connect(src->id, 0, n->id, 0);
             } else {
@@ -564,7 +566,7 @@ TEST_CASE("GPU filters and transforms match the CPU with params moved") {
             for (int o = 0; o < int(inf.outputs.size()); ++o) {
                 CAPTURE(o);
                 // Textures also at a larger size: many more cell edges, where coordinates must match exactly.
-                for (int sz : {1, inf.inputs.empty() ? 7 : 1}) {
+                for (int sz : {1, inf.inputs.empty() || texture ? 7 : 1}) {
                     const Run cpu = evaluate(g, n->id, o, false, linear, 61 * sz, 43 * sz);
                     const Run gpu = evaluate(g, n->id, o, true, linear, 61 * sz, 43 * sz);
                     CHECK(gpu.onGpu);

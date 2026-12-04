@@ -16,6 +16,7 @@
 #include "nodes/io/IONodes.h"
 #include "ml/Models.h"
 #include "ml/Onnx.h"
+#include "nodes/creative/Liquify.h"
 #include "nodes/filter/SpotRemoval.h"
 #include "nodes/matte/AutoMask.h"
 #include "nodes/matte/MatteNodes.h"
@@ -202,6 +203,28 @@ bool colorGrading(Node& n, const ParamRow& row) {
 // ---------------------------------------------------------------- Brush Mask
 
 bool brushMask(BrushMaskNode& n, const ParamRow& row) {
+    bool changed = false;
+    for (int i = 0; i < int(n.info().params.size()); ++i) changed |= row(i);
+    ImGui::Spacing();
+    ImGui::Text("%d stroke%s", int(n.strokes.size()), n.strokes.size() == 1 ? "" : "s");
+    ImGui::BeginDisabled(n.strokes.empty());
+    ImGui::SameLine();
+    if (ImGui::Button("Remove Last")) {
+        n.strokes.pop_back();
+        changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear Strokes")) {
+        n.strokes.clear();
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    return changed;
+}
+
+// ---------------------------------------------------------------- Liquify
+
+bool liquify(LiquifyNode& n, const ParamRow& row) {
     bool changed = false;
     for (int i = 0; i < int(n.info().params.size()); ++i) changed |= row(i);
     ImGui::Spacing();
@@ -511,6 +534,11 @@ bool drawNodeInspector(Node& n, const ParamRow& row, bool& changed, const Graph*
                                ? "Click a blemish on the Result viewer to add a spot (drag right away to pick its source). "
                                  "Drag a spot or its source to move it and its edge to resize it; Alt+click or Delete "
                                  "removes it. The settings below apply to the selected spot and new ones."
+                           : dynamic_cast<LiquifyNode*>(&n)
+                               ? "Paint on the Result viewer: Push drags the picture along, Twirl and Pinch / Bloat work "
+                                 "while you hold the brush still. [ and ] change the size; Amount scales every stroke."
+                           : !NodeOverlay::isMask(n)
+                               ? "Drag the handles on the Result viewer to place the effect."
                                : "Drag the handles on the Result viewer. O toggles the red mask overlay.";
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("%s", hint);
@@ -538,6 +566,8 @@ bool drawNodeInspector(Node& n, const ParamRow& row, bool& changed, const Graph*
         changed |= colorKey(n, row);
     } else if (auto* brush = dynamic_cast<BrushMaskNode*>(&n)) {
         changed |= brushMask(*brush, row);
+    } else if (auto* lq = dynamic_cast<LiquifyNode*>(&n)) {
+        changed |= liquify(*lq, row);
     } else if (auto* spots = dynamic_cast<SpotRemovalNode*>(&n)) {
         for (int i = 0; i < int(n.params.size()); ++i) row(i);
         ImGui::Spacing();

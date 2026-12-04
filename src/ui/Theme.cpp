@@ -498,8 +498,9 @@ ImU32 categoryColor(const std::string& cat) {
     if (cat == "Color") return col(CatColor);
     if (cat == "Mix") return col(CatMix);
     if (cat == "Converter") return col(CatConverter);
-    if (cat == "Filter") return col(CatFilter);
-    if (cat == "Transform") return col(CatTransform);
+    if (cat == "Filter" || cat == "Stylize") return col(CatFilter);
+    // Distort shares Transform's colour and Stylize Filter's: both are new menus of those kinds.
+    if (cat == "Transform" || cat == "Distort") return col(CatTransform);
     if (cat == "Matte") return col(CatMatte);
     if (cat == "Texture") return col(CatTexture);
     if (cat == "Utility") return col(CatUtility);
